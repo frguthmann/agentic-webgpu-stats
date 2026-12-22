@@ -5,13 +5,14 @@
 # This repository is public: say only the time.
 set -euo pipefail
 
-# A loop that works writes to its journal at least every 30 minutes. An entry that starts with
-# "pause" says that the silence after it is wanted.
-read -r at subject < <(git -C engine log -1 --format='%ct %s' origin/agent-loop)
+# A loop that works writes to its journal at least every 30 minutes. The silence after a wanted
+# stop is normal: stopped.txt holds the time of the last one, written by whoever stopped the loop.
+at=$(git -C engine log -1 --format=%ct origin/agent-loop)
+stopped=$(date -d "$(< stopped.txt)" +%s)
 issues=$(gh issue list --state all --limit 100 --json number,state,title)
 silent='La boucle ne donne plus de nouvelles'
 
-if [[ $subject == pause* ]] || (($(date +%s) - at <= 90 * 60)); then
+if ((at <= stopped || $(date +%s) - at <= 90 * 60)); then
   jq -r --arg silent "$silent" \
     '.[] | select(.state == "OPEN" and (.title | startswith($silent))) | .number' <<< "$issues" |
     xargs -r -n 1 gh issue close
