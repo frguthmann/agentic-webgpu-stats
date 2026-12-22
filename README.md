@@ -1,1 +1,10 @@
-# boucle-en-chiffres
+# La boucle en chiffres
+
+La page qui suit une boucle d'agents IA en train d'écrire un moteur WebGPU : <https://frguthmann.github.io/boucle-en-chiffres/>
+
+- `site/index.html` : la page.
+- `site/loop.json` : les chiffres. `.github/workflows/numbers.yml` les recalcule toutes les heures avec le script
+  `scripts/loop-stats.mjs` du moteur, dont le dépôt est privé.
+- `site/changes.json` : les changements faits à la boucle, écrits à la main.
+
+Le secret `ENGINE_READ_TOKEN` donne un accès en lecture au dépôt du moteur (contenu et pull requests).

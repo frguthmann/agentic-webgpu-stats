@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>La boucle en chiffres</title>
+<meta name="description" content="Sept chiffres sur une boucle d’agents IA qui écrit un moteur WebGPU, recalculés toutes les heures : ce qui la freine, et l’effet de chaque changement.">
+<meta property="og:title" content="La boucle en chiffres">
+<meta property="og:description" content="Sept chiffres sur une boucle d’agents IA qui écrit un moteur WebGPU, recalculés toutes les heures : ce qui la freine, et l’effet de chaque changement.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2 9h3v5H2zM6.5 5h3v9h-3zM11 2h3v12h-3z' fill='%23257de0'/%3E%3C/svg%3E">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400&display=swap">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f9f9f9, #0b0b0b);
+    --panel: light-dark(#ffffff, #1f1f1f);
+    --pop: light-dark(#ffffff, #303030);
+    --ink: light-dark(rgb(0 0 0 / 0.9), rgb(255 255 255 / 0.93));
+    --soft: light-dark(rgb(0 0 0 / 0.62), rgb(255 255 255 / 0.62));
+    --line: light-dark(rgb(0 0 0 / 0.09), rgb(255 255 255 / 0.1));
+    --bad: light-dark(#a42528, #f49090);
+    --good: light-dark(#006c10, #53c556);
+    --red: #dc3c3d;
+    --blue: light-dark(#257de0, #338ced);
+  }
+  :root[data-theme="light"] { color-scheme: light; }
+  :root[data-theme="dark"] { color-scheme: dark; }
+
+  * { box-sizing: border-box; min-width: 0; }
+  [hidden] { display: none !important; }
+  body { margin: 0; padding: 1.5rem clamp(1rem, 4vw, 2.5rem) 4rem; background: var(--bg); color: var(--ink); font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow-x: clip; }
+  main { container-type: inline-size; max-width: 66rem; margin-inline: auto; }
+  a { color: inherit; text-underline-offset: 3px; }
+  p, h1, h2, h3, figure, ul, dl, dd { margin: 0; }
+  h2, h3, dt, b { font-weight: 500; }
+  h1 { font: 400 clamp(2.25rem, 9cqi, 3.25rem)/1.08 "Source Serif 4", Georgia, serif; letter-spacing: -0.01em; }
+  h2 { font-size: 1.375rem; line-height: 1.3; text-wrap: balance; }
+  h3 { font-size: 1rem; line-height: 1.35; }
+  small, .soft { color: var(--soft); }
+  small { font-size: 0.8125rem; }
+  section { margin-top: 3rem; display: grid; gap: 1rem; }
+
+  header { display: grid; gap: 1rem; }
+  .lead { max-width: 40rem; font-size: 1.1875rem; line-height: 1.45; text-wrap: pretty; }
+  .lead b { white-space: nowrap; }
+  header .soft { max-width: 40rem; }
+  .stale { color: var(--bad); }
+
+  .cards { display: grid; gap: 0.75rem; }
+  .card { padding: 1rem 1.125rem 1.0625rem; background: var(--panel); border: 1px solid var(--line); border-radius: 0.5rem; display: flex; flex-direction: column; gap: 0.1875rem; }
+  .state { display: flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; font-weight: 500; color: var(--soft); }
+  .state::before { content: ""; flex: none; width: 0.625rem; height: 0.625rem; border-radius: 50%; border: 1.5px solid; }
+  .over .state { color: var(--bad); }
+  .over .state::before { border-radius: 2px; background: currentColor; transform: rotate(45deg) scale(0.8); }
+  .fine .state { color: var(--good); }
+  .fine .state::before { background: currentColor; }
+  .value { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.4375rem; color: var(--soft); }
+  .value b { color: var(--ink); font-size: 2rem; line-height: 1.2; letter-spacing: -0.015em; }
+  .gauge { position: relative; height: 0.375rem; margin: 0.4375rem 0 0.375rem; border-radius: 99px; background: var(--line); }
+  .gauge i { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 99px; background: var(--soft); }
+  .over .gauge i { background: var(--bad); }
+  .fine .gauge i { background: var(--good); }
+  /* The limit is always the middle, so the seven bars read on one scale. */
+  .gauge::after { content: ""; position: absolute; left: calc(50% - 1px); width: 2px; top: -0.1875rem; bottom: -0.1875rem; background: var(--ink); }
+  .note { font-size: 0.8125rem; color: var(--soft); text-wrap: pretty; }
+  .note b { color: var(--ink); white-space: nowrap; }
+  .note b.limit { font-weight: 400; }
+
+  .charts { display: grid; gap: 2.25rem 2rem; }
+  figure { display: grid; gap: 0.25rem; align-content: start; }
+  .key { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; color: var(--soft); }
+  .key::before { content: ""; width: 1.375rem; border-top: 1.5px dashed var(--soft); }
+  .plot { position: relative; min-height: 13rem; touch-action: pan-y; }
+  .plot.tall { min-height: 15.5rem; }
+  .plot svg { display: block; overflow: visible; }
+  .plot text { font-size: 0.8125rem; fill: var(--soft); font-variant-numeric: tabular-nums; }
+  .plot text.strong { fill: var(--ink); font-weight: 500; paint-order: stroke; stroke: var(--bg); stroke-width: 4; }
+  .tip { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; padding: 0.375rem 0.5625rem; border: 1px solid var(--line); border-radius: 0.5rem; background: var(--pop); box-shadow: 0 8px 24px rgb(0 0 0 / 0.14); font-size: 0.8125rem; line-height: 1.4; color: var(--soft); white-space: nowrap; }
+  .tip b { display: block; color: var(--ink); }
+
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+  th { padding: 0.375rem 0.75rem 0.375rem 0; text-align: left; vertical-align: bottom; font-size: 0.8125rem; font-weight: 400; color: var(--soft); border-bottom: 1px solid var(--line); }
+  td { padding: 0.5625rem 0.75rem 0.5625rem 0; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  td:first-child { white-space: nowrap; }
+  .n { text-align: right; padding-right: 0; padding-left: 0.75rem; white-space: nowrap; }
+  .short tbody tr:nth-child(n + 6) { display: none; }
+  button { justify-self: start; min-height: 2.75rem; padding: 0 1.125rem; font: inherit; font-size: 0.9375rem; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 99px; cursor: pointer; }
+  button:hover { border-color: var(--soft); }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+  #changes { list-style: none; padding: 0; border-top: 1px solid var(--line); }
+  #changes li { padding: 0.875rem 0; border-bottom: 1px solid var(--line); display: grid; gap: 0.125rem; }
+  #changes b + span { font-variant-numeric: tabular-nums; }
+  .more { gap: 0; border-top: 1px solid var(--line); }
+  details { border-bottom: 1px solid var(--line); }
+  summary { padding: 0.875rem 0; cursor: pointer; font-weight: 500; }
+  details > div { padding-bottom: 1.25rem; }
+  dl { display: grid; gap: 0.875rem; max-width: 44rem; }
+  dd { color: var(--soft); }
+
+  @container (min-width: 38rem) {
+    .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+    #changes li { grid-template-columns: minmax(0, 1fr) auto; grid-auto-flow: column; grid-template-rows: auto auto; column-gap: 1.5rem; }
+    #changes li :nth-child(n + 3) { text-align: right; }
+  }
+  @container (min-width: 56rem) {
+    .cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .charts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>La boucle en chiffres</h1>
+    <p class="lead" id="failed" hidden>Les chiffres n’ont pas pu être chargés. Recharge la page pour réessayer.</p>
+    <p class="lead" data-when="queue">Le point faible du moment, c’est la file&nbsp;: <b><span data-v="queue.value">—</span> PR</b> de tickets sont ouvertes, pour une limite de <b data-v="queue.limit">—</b>.</p>
+    <p class="lead" data-when="overlap" hidden>Le point faible du moment, ce sont les collisions&nbsp;: <b><span data-v="overlap.value">—</span>&nbsp;%</b> des PR ouvertes modifient un fichier qu’une autre modifie aussi.</p>
+    <p class="lead" data-when="reading" hidden>Le point faible du moment, ce sont les consignes&nbsp;: un agent en lit <b><span data-v="reading.value">—</span> tokens</b> avant de coder, pour une limite de <b data-v="reading.limit">—</b>.</p>
+    <p class="lead" data-when="greenCheck" hidden>Le point faible du moment, ce sont les tests&nbsp;: quand tout passe, ils affichent <b><span data-v="greenCheck.value">—</span> tokens</b>, pour une limite de <b data-v="greenCheck.limit">—</b>.</p>
+    <p class="lead" data-when="gate" hidden>Le point faible du moment, c’est la vérification complète&nbsp;: elle prend <b><span data-v="gate.value">—</span> min</b>, pour une limite de <b data-v="gate.limit">—</b>.</p>
+    <p class="lead" data-when="reviews" hidden>Le point faible du moment, ce sont les relectures&nbsp;: il en faut <b data-v="reviews.value">—</b> par PR, pour une limite de <b data-v="reviews.limit">—</b>.</p>
+    <p class="lead" data-when="src" hidden>Le point faible du moment, c’est le moteur&nbsp;: <b><span data-v="src.value">—</span> lignes</b> ajoutées en 24&nbsp;h, pour un minimum de <b data-v="src.limit">—</b>.</p>
+    <p class="lead" data-when="none" hidden>Aucun chiffre mesuré ne dépasse sa limite.</p>
+    <p class="soft">Des agents IA écrivent un moteur 3D pour le web. Une boucle automatique leur distribue le travail et vérifie ce qu’ils rendent. Cette page montre ce qui la freine.</p>
+    <small id="when">Lu sur GitHub toutes les heures.</small>
+  </header>
+
+  <section aria-labelledby="questions">
+    <h2 id="questions">Sept questions, du pire au meilleur</h2>
+    <p class="soft">Le trait au milieu de chaque barre est la limite.</p>
+    <div class="cards">
+      <article class="card" data-metric="queue">
+        <p class="state">—</p>
+        <h3>Où est le goulot&nbsp;?</h3>
+        <p class="value"><b data-v="queue.value">—</b> PR de tickets ouvertes</p>
+        <div class="gauge" aria-hidden="true"><i></i></div>
+        <p class="note"><b class="limit"><span data-v="queue.limit">—</span> au plus.</b> Il y en avait <b data-v="queue.dayAgo">—</b> hier à la même heure. La plus vieille attend depuis <b data-v="queue.oldest">—</b>.</p>
+      </article>
+      <article class="card" data-metric="reading">
+        <p class="state">—</p>
+        <h3>Que lit un agent avant de coder&nbsp;?</h3>
+        <p class="value"><b data-v="reading.value">—</b> tokens de consignes</p>
+        <div class="gauge" aria-hidden="true"><i></i></div>
+        <p class="note"><b class="limit"><span data-v="reading.limit">—</span> au plus.</b> C’est <b><span data-v="reading.share">—</span>&nbsp;%</b> de ce qu’il lit, le reste étant le ticket et sa spec. Lancé par la nouvelle boucle, il en lit <b data-v="reading.launched">—</b>.</p>
+      </article>
+      <article class="card" data-metric="src">
+        <p class="state">—</p>
+        <h3>Le moteur avance-t-il&nbsp;?</h3>
+        <p class="value"><b data-v="src.value">—</b> lignes ajoutées en 24&nbsp;h</p>
+        <div class="gauge" aria-hidden="true"><i></i></div>
+        <p class="note"><b class="limit"><span data-v="src.limit">—</span> au moins.</b> Les 24&nbsp;h d’avant&nbsp;: <b data-v="src.dayAgo">—</b>. PR mergées en 24&nbsp;h&nbsp;: <b data-v="src.merged">—</b>.</p>
+      </article>
+      <article class="card" data-metric="gate">
+        <p class="state">—</p>
+        <h3>La vérification complète ralentit-elle&nbsp;?</h3>
+        <p class="value"><b data-v="gate.value">—</b> minutes</p>
+        <div class="gauge" aria-hidden="true"><i></i></div>
+        <p class="note"><b class="limit"><span data-v="gate.limit">—</span> au plus.</b> Médiane des dix dernières durées connues, sur sept jours. Hier à la même heure&nbsp;: <b><span data-v="gate.dayAgo">—</span> min</b>.<span data-known="gate.wait" hidden> Entre la demande de la boucle et le résultat&nbsp;: <b><span data-v="gate.wait">—</span> min</b>.</span></p>
+      </article>
+      <article class="card" data-metric="greenCheck">
+        <p class="state">—</p>
+        <h3>Que coûte un test vert&nbsp;?</h3>
+        <p class="value"><b data-v="greenCheck.value">—</b> tokens affichés</p>
+        <div class="gauge" aria-hidden="true"><i></i></div>
+        <p class="note"><b class="limit"><span data-v="greenCheck.limit">—</span> au plus.</b> C’est ce que reçoit un agent quand la vérification rapide passe.</p>
+      </article>
+      <article class="card" data-metric="overlap">
+        <p class="state">—</p>
+        <h3>Les agents se gênent-ils&nbsp;?</h3>
+        <p class="value"><b data-v="overlap.value">—</b> % des PR ouvertes</p>
+        <div class="gauge" aria-hidden="true"><i></i></div>
+        <p class="note"><b class="limit"><span data-v="overlap.limit">—</span>&nbsp;% au plus.</b> Part des PR de tickets qui modifient un fichier qu’une autre PR ouverte modifie aussi.</p>
+      </article>
+      <article class="card" data-metric="reviews">
+        <p class="state">—</p>
+        <h3>Qu’est-ce qui est refait&nbsp;?</h3>
+        <p class="value"><b data-v="reviews.value">—</b> relectures par PR</p>
+        <div class="gauge" aria-hidden="true"><i></i></div>
+        <p class="note"><b class="limit"><span data-v="reviews.limit">—</span> au plus.</b> Chaque version d’une PR est relue. Plus d’une relecture veut dire que du travail a été repris.</p>
+      </article>
+    </div>
+  </section>
+
+  <section aria-labelledby="queue">
+    <h2 id="queue">La file, heure par heure</h2>
+    <p class="soft">PR de tickets ouvertes au même moment, brouillons compris.</p>
+    <p class="key"><span>Limite&nbsp;: <span data-v="queue.limit">—</span></span></p>
+    <div class="plot tall" id="queue-chart"></div>
+    <h3 style="margin-top: 1.25rem">Celles qui attendent depuis le plus longtemps</h3>
+    <table class="short" id="waiting">
+      <thead><tr><th>PR</th><th>Sujet</th><th class="n">Ouverte depuis</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <button type="button" id="all" aria-expanded="false" aria-controls="waiting">Tout afficher</button>
+  </section>
+
+  <section aria-labelledby="days">
+    <h2 id="days">Jour après jour</h2>
+    <div class="charts">
+      <figure>
+        <h3>Lignes ajoutées à src/</h3>
+        <p class="key"><span>Minimum&nbsp;: <span data-v="src.limit">—</span> par jour</span></p>
+        <div class="plot" id="src-chart"></div>
+      </figure>
+      <figure>
+        <h3>Tokens de consignes lus avant de coder</h3>
+        <p class="key"><span>Limite&nbsp;: <span data-v="reading.limit">—</span></span></p>
+        <div class="plot" id="reading-chart"></div>
+      </figure>
+    </div>
+  </section>
+
+  <section aria-labelledby="effects">
+    <h2 id="effects">Ce qu’on a changé, et l’effet</h2>
+    <p class="soft">Un changement à la fois, avec son chiffre d’avant et celui d’aujourd’hui.</p>
+    <ul id="changes"></ul>
+  </section>
+
+  <section class="more" aria-label="Détails">
+    <details>
+      <summary>Le tableau, jour par jour</summary>
+      <div class="scroll">
+        <table id="table">
+          <thead><tr><th>Jour</th><th class="n">Lignes src/</th><th class="n">Tickets ouverts en PR</th><th class="n">PR mergées</th><th class="n">File le soir</th><th class="n">Consignes, tokens</th><th class="n">Vérification, min</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </details>
+    <details>
+      <summary>Comment chaque chiffre est compté</summary>
+      <div>
+        <dl>
+          <div><dt>Les limites</dt><dd>Celle de la file vient de la boucle&nbsp;: à dix PR en cours, elle ne démarre plus de ticket. Les six autres sont des repères, à ajuster avec l’usage.</dd></div>
+          <div><dt>La file</dt><dd>Les PR de tickets ouvertes sur GitHub à cet instant, même celles qui attendent un accord. La boucle, elle, ne compte pas ces dernières. Le dépôt est privé&nbsp;: leurs liens ne s’ouvrent que pour ceux qui y ont accès.</dd></div>
+          <div><dt>Les consignes</dt><dd>AGENTS.md, la marche à suivre d’un ticket, docs/loop.md, docs/orchestration.md, le modèle de point d’étape et les règles du moteur. Les tokens sont estimés à 1&nbsp;% près.</dd></div>
+          <div><dt>Le moteur</dt><dd>Les lignes que les merges ajoutent au dossier src/. Une ligne n’est pas un progrès en soi, mais plusieurs jours à zéro veulent dire quelque chose.</dd></div>
+          <div><dt>La vérification complète</dt><dd>Les durées écrites dans les PR mergées depuis sept jours, et celles que la boucle note elle-même à chaque vérification verte. Les machines des agents n’ont pas toutes la même vitesse.</dd></div>
+          <div><dt>Les relectures</dt><dd>Le nombre de relectures de spec par PR, sur sept jours.</dd></div>
+          <div><dt>Ce qui manque encore</dt><dd>Les tokens vraiment dépensés par les agents. Rien ne les donne aujourd’hui.</dd></div>
+        </dl>
+      </div>
+    </details>
+  </section>
+</main>
+
+<script type="module">
+  // loop.json is written by scripts/loop-stats.mjs, changes.json by hand.
+  const $ = (selector) => document.querySelector(selector);
+  const $$ = (selector) => [...document.querySelectorAll(selector)];
+  const number = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 });
+  const say = (value) => (typeof value === 'number' ? number.format(value) : (value ?? '—'));
+  const paris = (options) => new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', ...options });
+  const longDay = paris({ day: 'numeric', month: 'long' });
+  const shortDay = paris({ weekday: 'short', day: 'numeric' });
+  const fullDay = paris({ weekday: 'long', day: 'numeric', month: 'long' });
+  const time = paris({ hour: 'numeric', minute: '2-digit' });
+  const clock = (when) => time.format(when).replace(':', '\u00a0h\u00a0');
+  const hourOf = (when) => Number.parseInt(paris({ hour: 'numeric', hourCycle: 'h23' }).format(when), 10);
+  const noon = (day) => new Date(`${day}T12:00:00Z`);
+  const lasting = (hours) => (hours === null ? null : hours < 48 ? `${Math.floor(hours)}\u00a0h` : `${Math.floor(hours / 24)}\u00a0j\u00a0${Math.floor(hours % 24)}\u00a0h`);
+
+  const read = async (file) => {
+    const answer = await fetch(file);
+    if (!answer.ok) throw new Error(`${file}: ${answer.status}`);
+    return answer.json();
+  };
+  const [loop, changes] = await Promise.all([read('loop.json'), read('changes.json')]).catch((error) => {
+    for (const lead of $$('.lead')) lead.hidden = lead.id !== 'failed';
+    throw error;
+  });
+  const metrics = Object.fromEntries(loop.metrics.map((m) => [m.id, m]));
+  metrics.queue.oldest = lasting(metrics.queue.oldestHours);
+
+  // Numbers inside the sentences of the page.
+  for (const el of $$('[data-v]')) {
+    const [id, key] = el.dataset.v.split('.');
+    el.textContent = say(metrics[id][key]);
+  }
+  for (const el of $$('[data-known]')) {
+    const [id, key] = el.dataset.known.split('.');
+    el.hidden = typeof metrics[id][key] !== 'number';
+  }
+  const at = new Date(loop.at);
+  $('#when').textContent = `Lu sur GitHub le ${longDay.format(at)} à ${clock(at)}.`;
+  if (loop.lastMergeAt) {
+    const merged = new Date(loop.lastMergeAt);
+    const sameDay = longDay.format(at) === longDay.format(merged);
+    $('#when').append(` Dernier merge ${sameDay ? '' : `le ${longDay.format(merged)} `}à ${clock(merged)}.`);
+  }
+  const age = (Date.now() - at) / 36e5;
+  if (age >= 6) {
+    $('#when').classList.add('stale');
+    $('#when').append(` Ces chiffres ont ${lasting(age)} : la mise à jour automatique ne passe plus.`);
+  }
+
+  // Cards, the worst first and the unknown last.
+  const sorted = [...loop.metrics].sort((a, b) => (b.ratio ?? -1) - (a.ratio ?? -1));
+  const worst = sorted.find((m) => m.over)?.id ?? 'none';
+  for (const lead of $$('[data-when]')) lead.hidden = lead.dataset.when !== worst;
+  $('.cards').append(...sorted.map((m) => {
+    const card = $(`[data-metric="${m.id}"]`);
+    if (m.over !== null) card.classList.add(m.over ? 'over' : 'fine');
+    const past = m.worse === 'below' ? 'Sous le minimum' : 'Au-dessus de la limite';
+    card.querySelector('.state').textContent = m.over === null ? 'Pas encore mesuré' : m.over ? past : 'Dans la limite';
+    card.querySelector('.gauge i').style.width = `${Math.min(100, (50 * (m.value ?? 0)) / m.limit)}%`;
+    return card;
+  }));
+
+  // Tables. Titles come from GitHub, so they are always added as text.
+  const row = (body, cells) => {
+    const tr = body.insertRow();
+    cells.forEach((content, i) => {
+      const td = tr.insertCell();
+      td.append(content);
+      if (typeof content !== 'object' && body.parentElement.tHead.rows[0].cells[i].className) td.className = 'n';
+    });
+  };
+  for (const pr of loop.waiting) {
+    const link = Object.assign(document.createElement('a'), { href: `https://github.com/frguthmann/agentic_webgpu/pull/${Number(pr.pr)}`, textContent: `#${pr.pr}` });
+    const flags = [pr.conflict && 'en conflit avec main', pr.guardrail && 'attend un accord'].filter(Boolean);
+    row($('#waiting tbody'), [link, pr.title + (flags.length ? ` (${flags.join(', ')})` : ''), lasting(pr.hours)]);
+  }
+  $('#all').hidden = loop.waiting.length <= 5;
+  $('#all').addEventListener('click', () => {
+    const short = $('#waiting').classList.toggle('short');
+    $('#all').setAttribute('aria-expanded', String(!short));
+    $('#all').textContent = short ? 'Tout afficher' : 'Réduire';
+  });
+  for (const day of loop.days.toReversed())
+    row($('#table tbody'), [shortDay.format(noon(day.day)), ...['src', 'opened', 'merged', 'open', 'reading', 'gate'].map((key) => say(day[key]))]);
+
+  // What each change did: the number noted at the time against today's.
+  const effect = ({ metric, before, aim, live }) => {
+    const { value, worse } = metrics[metric];
+    const better = (a, b) => (worse === 'below' ? a >= b : a <= b);
+    if (!live) return 'Pas encore en service';
+    if (value === null) return 'Pas encore mesuré';
+    if (better(value, aim)) return 'Objectif atteint';
+    return value !== before && better(value, before) ? 'Mieux, mais pas encore à l’objectif' : 'Sans effet pour l’instant';
+  };
+  $('#changes').append(...changes.map((change) => {
+    const item = document.createElement('li');
+    const part = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+    item.append(
+      part('b', change.what),
+      part('small', `${longDay.format(noon(change.day))}, ${change.unit}, objectif ${say(change.aim)}`),
+      part('span', `${say(change.before)} → ${say(metrics[change.metric].value)}`),
+      part('small', effect(change)),
+    );
+    return item;
+  }));
+
+  // Charts
+  const shape = (tag, attributes, text) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+  /** Round values from zero up to the first one that covers `most`. */
+  const ticksTo = (most) => {
+    const unit = 10 ** Math.floor(Math.log10(most / 4));
+    const step = unit * [1, 2, 5, 10].find((n) => n * unit >= most / 4);
+    return Array.from({ length: Math.ceil(most / step) + 1 }, (_, i) => i * step);
+  };
+  const colours = (r, limit, worse) => ((worse === 'below' ? r < limit : r > limit) ? 'var(--red)' : 'var(--blue)');
+  let clips = 0;
+
+  /** The empty plot: grid, value names, limit line and tooltip. Returns what a chart draws with. */
+  function plot(el, { height, most, limit, label }) {
+    const width = el.clientWidth;
+    const ticks = ticksTo(Math.max(most, limit * 1.25));
+    const y = (value) => height - 28 - ((height - 54) * value) / ticks.at(-1);
+    const svg = shape('svg', { width, height, role: 'img', 'aria-label': label });
+    const tip = Object.assign(document.createElement('div'), { className: 'tip' });
+    el.replaceChildren(svg, tip);
+    const names = ticks.map((value) => svg.appendChild(shape('text', { y: y(value), dy: '0.32em', 'text-anchor': 'end' }, number.format(value))));
+    const left = Math.ceil(Math.max(...names.map((name) => name.getComputedTextLength()))) + 10;
+    for (const name of names) name.setAttribute('x', left - 10);
+    for (const value of ticks) svg.append(shape('line', { x1: left, x2: width, y1: y(value), y2: y(value), style: 'stroke: var(--line)' }));
+    const marks = svg.appendChild(shape('g', {}));
+    svg.append(shape('line', { x1: left, x2: width, y1: y(limit), y2: y(limit), 'stroke-width': 1.5, 'stroke-dasharray': '6 4', style: 'stroke: var(--soft)' }));
+    return {
+      svg, marks, left, width, y,
+      /** Draws the same marks twice, blue up to the limit and red above: that part is the problem. */
+      split(draw) {
+        for (const [from, to, colour] of [[y(limit), height, 'var(--blue)'], [0, y(limit), 'var(--red)']]) {
+          const id = `clip-${(clips += 1)}`;
+          const clip = marks.appendChild(shape('clipPath', { id }));
+          clip.append(shape('rect', { x: 0, width, y: from, height: Math.max(0, to - from) }));
+          const layer = marks.appendChild(shape('g', { 'clip-path': `url(#${id})` }));
+          layer.append(...draw(colour));
+        }
+      },
+      /** Names every n-th day, so that they never touch on a narrow page. */
+      days(x, dates) {
+        const every = Math.ceil(dates.length / Math.max(1, Math.floor((width - left) / 60)));
+        for (const date of dates.filter((_, i) => (dates.length - 1 - i) % every === 0))
+          svg.append(shape('text', { x: Math.min(x(date), width - 18), y: height - 8, 'text-anchor': 'middle' }, shortDay.format(date)));
+      },
+      point(find, leave) {
+        const move = (event) => {
+          const { x, value, when } = find(event.clientX - svg.getBoundingClientRect().left);
+          tip.replaceChildren(Object.assign(document.createElement('b'), { textContent: value }), when);
+          tip.style.visibility = 'visible';
+          tip.style.transform = `translateX(${Math.max(0, Math.min(width - tip.offsetWidth, x - tip.offsetWidth / 2))}px)`;
+        };
+        svg.addEventListener('pointerdown', move);
+        svg.addEventListener('pointermove', move);
+        svg.addEventListener('pointerleave', () => { tip.style.visibility = 'hidden'; leave(); });
+      },
+    };
+  }
+
+  function drawQueue(el) {
+    const { limit } = metrics.queue;
+    // One count per hour from the start, and a last one for the moment of the reading.
+    const all = loop.hours.open.map((open, i) => ({ at: new Date(Date.parse(loop.hours.start) + i * 36e5), open }));
+    const last = all.at(-1);
+    last.at = at;
+    const p = plot(el, {
+      height: 248, limit, most: Math.max(...all.map((r) => r.open)),
+      label: `Courbe des PR de tickets ouvertes : ${last.open} maintenant, ${Math.max(...all.map((r) => r.open))} au plus haut, pour une limite de ${limit}.`,
+    });
+    // A narrow page shows fewer days rather than thinner ones.
+    const kept = Math.max(5, Math.floor((p.width - p.left) / 48)) * 864e5;
+    const rows = all.filter((r) => last.at - r.at <= kept);
+    const from = +rows[0].at;
+    const x = (date) => p.left + ((p.width - 30 - p.left) * (date - from)) / (last.at - from);
+    const line = rows.map((r, i) => (i ? `H${x(r.at)}V${p.y(r.open)}` : `M${x(r.at)},${p.y(r.open)}`)).join('');
+    p.split((colour) => [
+      shape('path', { d: `${line}V${p.y(0)}H${x(from)}Z`, 'fill-opacity': 0.12, style: `fill: ${colour}` }),
+      shape('path', { d: line, 'stroke-width': 2, 'stroke-linejoin': 'round', style: `fill: none; stroke: ${colour}` }),
+    ]);
+    p.days(x, rows.filter((r, i) => i > 0 && hourOf(r.at) === 0).map((r) => r.at));
+    const cross = shape('line', { y1: 26, y2: p.y(0), visibility: 'hidden', style: 'stroke: var(--soft)' });
+    p.svg.append(
+      shape('circle', { cx: x(last.at), cy: p.y(last.open), r: 4.5, 'stroke-width': 2, style: `fill: ${colours(last.open, limit)}; stroke: var(--bg)` }),
+      shape('text', { class: 'strong', x: x(last.at) + 9, y: p.y(last.open), dy: '0.33em' }, number.format(last.open)),
+      cross,
+    );
+    p.point((px) => {
+      const row = rows.findLast((r) => x(r.at) <= px) ?? rows[0];
+      for (const end of ['x1', 'x2']) cross.setAttribute(end, x(row.at));
+      cross.setAttribute('visibility', 'visible');
+      return { x: x(row.at), value: `${row.open} PR ouvertes`, when: `${fullDay.format(row.at)}, ${hourOf(row.at)}\u00a0h` };
+    }, () => cross.setAttribute('visibility', 'hidden'));
+  }
+
+  /** One column per day. */
+  const drawDays = (id, unit, title) => (el) => {
+    const { limit, worse } = metrics[id];
+    const rows = loop.days.map((r) => ({ at: noon(r.day), value: r[id] ?? 0 }));
+    const last = rows.at(-1);
+    const most = Math.max(...rows.map((r) => r.value));
+    const p = plot(el, { height: 208, limit, most, label: `${title} par jour depuis le ${longDay.format(rows[0].at)} : ${number.format(last.value)} ${unit} aujourd’hui.` });
+    // The newest value stands beside its column, where no other column can touch it.
+    const newest = p.svg.appendChild(shape('text', { class: 'strong', y: Math.min(p.y(last.value), p.y(0) - 4), dy: '0.33em' }, number.format(last.value)));
+    const right = p.width - newest.getComputedTextLength() - 6;
+    newest.setAttribute('x', right + 4);
+    const step = (right - p.left) / rows.length;
+    const wide = Math.min(24, step * 0.82);
+    const x = (r) => p.left + step * (rows.indexOf(r) + 0.5);
+    const columns = (colour) => rows.map((r) => {
+      const h = p.y(0) - p.y(r.value);
+      const round = Math.min(4, h, wide / 2);
+      return shape('path', {
+        d: `M${x(r) - wide / 2},${p.y(0)}v${round - h}q0,${-round} ${round},${-round}h${wide - 2 * round}q${round},0 ${round},${round}v${h - round}z`,
+        style: `fill: ${colour(r)}`,
+      });
+    });
+    // Under a minimum there is nothing above the line to show, so the whole column is red.
+    if (worse === 'above') p.split((colour) => columns(() => colour));
+    else p.marks.append(...columns((r) => colours(r.value, limit, worse)));
+    for (const r of rows.filter((one) => one !== last && (one.value === most || one.value === 0)))
+      p.svg.append(shape('text', { class: 'strong', x: x(r), y: p.y(r.value) - 6, 'text-anchor': 'middle' }, number.format(r.value)));
+    p.days((date) => x(rows.find((r) => r.at === date)), rows.map((r) => r.at));
+    const paths = [...p.marks.querySelectorAll('path')];
+    p.point((px) => {
+      const nearest = Math.max(0, Math.min(rows.length - 1, Math.floor((px - p.left) / step)));
+      paths.forEach((path, i) => path.setAttribute('fill-opacity', i % rows.length === nearest ? 1 : 0.45));
+      const r = rows[nearest];
+      return { x: x(r), value: `${number.format(r.value)} ${unit}`, when: fullDay.format(r.at) };
+    }, () => paths.forEach((path) => path.setAttribute('fill-opacity', 1)));
+  };
+
+  // Each chart is drawn for the width it has, and again when that changes.
+  const drawings = new Map([
+    [$('#queue-chart'), drawQueue],
+    [$('#src-chart'), drawDays('src', 'lignes', 'Lignes ajoutées à src/')],
+    [$('#reading-chart'), drawDays('reading', 'tokens', 'Tokens de consignes')],
+  ]);
+  const widths = new Map();
+  const redraw = new ResizeObserver((entries) => {
+    for (const { target } of entries) {
+      if (widths.get(target) === target.clientWidth) continue;
+      widths.set(target, target.clientWidth);
+      drawings.get(target)(target);
+    }
+  });
+  for (const el of drawings.keys()) redraw.observe(el);
+</script>
+</body>
+</html>
