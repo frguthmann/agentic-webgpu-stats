@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
   pages: write
   id-token: write
 
@@ -62,6 +63,10 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit --quiet --message "Numbers of $day" site/loop.json
           git push --quiet
+      - if: ${{ !cancelled() }}
+        run: bash alarm.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   # The environment `hourly` makes this job wait 60 minutes, without a machine. That is its
   # "Wait timer", in the settings of the repository.
