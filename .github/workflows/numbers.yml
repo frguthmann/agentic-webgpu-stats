@@ -1,0 +1,63 @@
+# Computes the numbers and publishes the page. No agent takes part.
+name: numbers
+on:
+  schedule:
+    - cron: '53 * * * *'
+  # A change to the page is published at once.
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: numbers
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # The engine is a private repository, and this token can only read it. `git -c` keeps the
+      # token out of the clone, and `env -u` out of the install scripts of third parties.
+      - id: numbers
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.ENGINE_READ_TOKEN }}
+        run: |
+          basic=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" \
+            clone --quiet https://github.com/frguthmann/agentic_webgpu engine
+          cd engine
+          env -u GITHUB_TOKEN npm ci --silent --no-audit --no-fund
+          node scripts/loop-stats.mjs --check --out ../site/loop.json
+      # GitHub mails the owner about each failed run: once a day is enough.
+      - if: steps.numbers.outcome == 'failure'
+        run: '[ "$(TZ=Europe/Paris date +%H)" != 08 ]'
+      - if: steps.numbers.outcome == 'success'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+      - if: steps.numbers.outcome == 'success'
+        id: page
+        uses: actions/deploy-pages@v5
+      # One commit a day keeps a history. It also keeps the schedule alive: GitHub stops it
+      # after 60 days without activity in a public repository.
+      - if: steps.numbers.outcome == 'success'
+        run: |
+          day=$(TZ=Europe/Paris date +%F)
+          [ "$(git log -1 --format=%s)" = "Numbers of $day" ] && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --quiet --message "Numbers of $day" site/loop.json
+          git push --quiet
