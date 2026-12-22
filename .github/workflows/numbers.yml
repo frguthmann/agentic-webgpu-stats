@@ -40,6 +40,8 @@ jobs:
             clone --quiet https://github.com/frguthmann/agentic_webgpu engine
           cd engine
           env -u GITHUB_TOKEN npm ci --silent --no-audit --no-fund
+          # Some fast tests start Chromium. The number they give is unknown when one fails.
+          env -u GITHUB_TOKEN npx playwright install --only-shell chromium > /dev/null
           node scripts/loop-stats.mjs --check --out ../site/loop.json
       # GitHub mails the owner about each failed run: once a day is enough.
       - if: steps.numbers.outcome == 'failure'
