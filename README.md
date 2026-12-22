@@ -6,6 +6,7 @@ La page qui suit une boucle d'agents IA en train d'écrire un moteur WebGPU : <h
 - `site/loop.json` : les chiffres. `.github/workflows/numbers.yml` les recalcule toutes les heures avec le script
   `scripts/loop-stats.mjs` du moteur, dont le dépôt est privé.
 - `site/changes.json` : les changements faits à la boucle, écrits à la main.
+- `alarm.sh` : ouvre une issue quand la boucle n'a rien écrit depuis 90 minutes, et la ferme quand elle repart.
 
 Le secret `ENGINE_READ_TOKEN` donne un accès en lecture au dépôt du moteur (contenu et pull requests).
 
