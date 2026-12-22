@@ -8,3 +8,5 @@ La page qui suit une boucle d'agents IA en train d'écrire un moteur WebGPU : <h
 - `site/changes.json` : les changements faits à la boucle, écrits à la main.
 
 Le secret `ENGINE_READ_TOKEN` donne un accès en lecture au dépôt du moteur (contenu et pull requests).
+
+Chaque mise à jour lance la suivante. L'environnement `hourly` du dépôt la fait attendre 60 minutes (réglage « Wait timer »).
