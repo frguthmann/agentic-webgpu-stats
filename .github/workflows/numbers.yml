@@ -52,6 +52,12 @@ jobs:
           path: site
       - if: steps.numbers.outcome == 'success'
         id: page
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+      # GitHub does not always see the file in the second after its upload: try once more.
+      - if: steps.page.outcome == 'failure'
+        run: sleep 30
+      - if: steps.page.outcome == 'failure'
         uses: actions/deploy-pages@v5
       # One commit a day keeps a history. It also keeps the schedule alive: GitHub stops it
       # after 60 days without activity in a public repository.
