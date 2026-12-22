@@ -1,5 +1,6 @@
 [
   {"day": "2026-12-22", "what": "Consignes raccourcies", "unit": "tokens lus avant de coder", "metric": "reading", "before": 15137, "aim": 7500, "live": true},
   {"day": "2026-12-22", "what": "Tests verts silencieux", "unit": "tokens affichés", "metric": "greenCheck", "before": 52655, "aim": 1000, "live": true},
-  {"day": "2026-12-22", "what": "Boucle pilotée par un script", "unit": "PR de tickets ouvertes", "metric": "queue", "before": 29, "aim": 10, "live": true}
+  {"day": "2026-12-22", "what": "Boucle pilotée par un script", "unit": "PR de tickets ouvertes", "metric": "queue", "before": 29, "after": 12, "aim": 10, "live": true},
+  {"day": "2026-12-23", "what": "Tickets servis avant les plans", "unit": "PR de tickets ouvertes", "metric": "queue", "before": 12, "aim": 10, "live": true}
 ]
