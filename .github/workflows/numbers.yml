@@ -1,6 +1,7 @@
 # Computes the numbers and publishes the page. No agent takes part.
 name: numbers
 on:
+  # GitHub can start these runs hours late, so each run also starts the next one (job `next`).
   schedule:
     - cron: '53 * * * *'
   # A change to the page is published at once.
@@ -13,11 +14,9 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: numbers
-
 jobs:
   publish:
+    concurrency: numbers
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -63,3 +62,27 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit --quiet --message "Numbers of $day" site/loop.json
           git push --quiet
+
+  # The environment `hourly` makes this job wait 60 minutes, without a machine. That is its
+  # "Wait timer", in the settings of the repository.
+  next:
+    needs: publish
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    environment: hourly
+    permissions:
+      actions: write
+    steps:
+      # Only the newest run goes on, so there is one chain whatever started it. Without the wait
+      # the chain stops here, or runs would follow each other without a pause.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: repos/${{ github.repository }}/actions/workflows/numbers.yml
+        run: |
+          read -r newest started < <(gh api "$WORKFLOW/runs?per_page=1" \
+            --jq '.workflow_runs[0] | "\(.id) \(.run_started_at)"')
+          waited=$(($(date +%s) - $(date -d "$started" +%s)))
+          echo "Newest run: $newest, started $waited seconds ago"
+          if [ "$newest" = "$GITHUB_RUN_ID" ] && [ "$waited" -gt 3000 ]; then
+            gh api --method POST "$WORKFLOW/dispatches" --raw-field ref=main
+          fi
