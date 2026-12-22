@@ -214,7 +214,7 @@
 
   <section aria-labelledby="effects">
     <h2 id="effects">Ce qu’on a changé, et l’effet</h2>
-    <p class="soft">Un changement à la fois, avec son chiffre d’avant et celui d’aujourd’hui.</p>
+    <p class="soft">Un changement à la fois, avec son chiffre d’avant et celui d’après.</p>
     <ul id="changes"></ul>
   </section>
 
@@ -331,9 +331,13 @@
   for (const day of loop.days.toReversed())
     row($('#table tbody'), [shortDay.format(noon(day.day)), ...['src', 'opened', 'merged', 'open', 'reading', 'gate'].map((key) => say(day[key]))]);
 
-  // What each change did: the number noted at the time against today's.
-  const effect = ({ metric, before, aim, live }) => {
-    const { value, worse } = metrics[metric];
+  // What each change did: the number noted at the time against today's, or against `after`, the
+  // number noted when a later change took over the same metric.
+  const reached = ({ metric, after }) => after ?? metrics[metric].value;
+  const effect = (change) => {
+    const { metric, before, aim, live } = change;
+    const { worse } = metrics[metric];
+    const value = reached(change);
     const better = (a, b) => (worse === 'below' ? a >= b : a <= b);
     if (!live) return 'Pas encore en service';
     if (value === null) return 'Pas encore mesuré';
@@ -346,7 +350,7 @@
     item.append(
       part('b', change.what),
       part('small', `${longDay.format(noon(change.day))}, ${change.unit}, objectif ${say(change.aim)}`),
-      part('span', `${say(change.before)} → ${say(metrics[change.metric].value)}`),
+      part('span', `${say(change.before)} → ${say(reached(change))}`),
       part('small', effect(change)),
     );
     return item;
