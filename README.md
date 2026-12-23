@@ -1,14 +1,16 @@
-# La boucle en chiffres
+# Agentic WebGPU stats
 
-La page qui suit une boucle d'agents IA en train d'écrire un moteur WebGPU : <https://frguthmann.github.io/boucle-en-chiffres/>
+The page that follows a loop of AI agents writing a WebGPU engine: <https://frguthmann.github.io/agentic-webgpu-stats/>
 
-- `site/index.html` : la page.
-- `site/loop.json` : les chiffres. `.github/workflows/numbers.yml` les recalcule toutes les heures avec le script
-  `scripts/loop-stats.mjs` du moteur, dont le dépôt est privé.
-- `site/changes.json` : les changements faits à la boucle, écrits à la main.
-- `alarm.sh` : ouvre une issue quand la boucle n'a rien écrit depuis 90 minutes, et la ferme quand elle repart.
-- `stopped.txt` : l'heure du dernier arrêt voulu de la boucle. L'alarme ne dit rien du silence qui le suit.
+- `site/index.html`: the page.
+- `site/loop.json`: the numbers. `.github/workflows/numbers.yml` computes them again every hour with
+  `scripts/loop-stats.mjs` of the engine, whose repository is private.
+- `site/roadmap.json`: the features of the engine and how far each one is. The same run writes it with `roadmap.mjs`,
+  from the engine's build plan and tickets. The list of built features is kept by hand at the top of that script.
+- `site/changes.json`: the changes made to the loop, written by hand.
+- `alarm.sh`: opens an issue when the loop has written nothing for 90 minutes, and closes it when it starts again.
+- `stopped.txt`: the time of the last wanted stop of the loop. The alarm ignores the silence that follows it.
 
-Le secret `ENGINE_READ_TOKEN` donne un accès en lecture au dépôt du moteur (contenu et pull requests).
+The secret `ENGINE_READ_TOKEN` gives read access to the engine's repository (contents and pull requests).
 
-Chaque mise à jour lance la suivante. L'environnement `hourly` du dépôt la fait attendre 60 minutes (réglage « Wait timer »).
+Each refresh starts the next one. The repository's `hourly` environment makes it wait 60 minutes ("Wait timer" setting).

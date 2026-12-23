@@ -11,7 +11,7 @@ set -euo pipefail
 at=$(git -C engine log -1 --format=%ct --invert-grep --grep='^watch$' origin/agent-loop)
 stopped=$(date -d "$(< stopped.txt)" +%s)
 issues=$(gh issue list --state all --limit 100 --json number,state,title)
-silent='La boucle ne donne plus de nouvelles'
+silent='The loop has gone silent'
 
 if ((at <= stopped || $(date +%s) - at <= 90 * 60)); then
   jq -r --arg silent "$silent" \
@@ -20,7 +20,7 @@ if ((at <= stopped || $(date +%s) - at <= 90 * 60)); then
   exit
 fi
 
-title="$silent depuis le $(TZ=Europe/Paris date -d "@$at" '+%d/%m à %H h %M')"
+title="$silent since $(TZ=Europe/Paris date -d "@$at" '+%Y-%m-%d at %H:%M'), Paris time"
 if ! jq -e --arg title "$title" 'any(.title == $title)' <<< "$issues" > /dev/null; then
-  gh issue create --title "$title" --body "@$GITHUB_REPOSITORY_OWNER, c'est à vérifier."
+  gh issue create --title "$title" --body "@$GITHUB_REPOSITORY_OWNER, please check it."
 fi
