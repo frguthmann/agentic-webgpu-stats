@@ -7,7 +7,8 @@ set -euo pipefail
 
 # A loop that works writes to its journal at least every 30 minutes. The silence after a wanted
 # stop is normal: stopped.txt holds the time of the last one, written by whoever stopped the loop.
-at=$(git -C engine log -1 --format=%ct origin/agent-loop)
+# The script's own half-hourly look also writes there, as "watch": that is no sign of life.
+at=$(git -C engine log -1 --format=%ct --invert-grep --grep='^watch$' origin/agent-loop)
 stopped=$(date -d "$(< stopped.txt)" +%s)
 issues=$(gh issue list --state all --limit 100 --json number,state,title)
 silent='La boucle ne donne plus de nouvelles'
