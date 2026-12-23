@@ -153,7 +153,7 @@
     <h1>Agentic WebGPU stats</h1>
     <p class="lead" id="failed" hidden>The numbers could not be loaded. Reload the page to try again.</p>
     <p class="lead" data-when="queue">The weak point right now is the queue: <b><span data-v="queue.value">—</span> ticket PRs</b> are open, against a limit of <b data-v="queue.limit">—</b>.</p>
-    <p class="lead" data-when="overlap" hidden>The weak point right now is collisions: <b><span data-v="overlap.value">—</span>%</b> of the open PRs change a file that another one changes too.</p>
+    <p class="lead" data-when="blocked" hidden>The weak point right now is collisions: in 24&nbsp;hours, <b><span data-v="blocked.value">—</span>%</b> of the tickets were held up by another PR, against a limit of <b><span data-v="blocked.limit">—</span>%</b>.</p>
     <p class="lead" data-when="reading" hidden>The weak point right now is the instructions: an agent reads <b><span data-v="reading.value">—</span> tokens</b> of them before it codes, against a limit of <b data-v="reading.limit">—</b>.</p>
     <p class="lead" data-when="greenCheck" hidden>The weak point right now is the tests: when everything passes, they print <b><span data-v="greenCheck.value">—</span> tokens</b>, against a limit of <b data-v="greenCheck.limit">—</b>.</p>
     <p class="lead" data-when="gate" hidden>The weak point right now is the full check: it takes <b><span data-v="gate.value">—</span> min</b>, against a limit of <b data-v="gate.limit">—</b>.</p>
@@ -177,7 +177,7 @@
   <div class="numbers">
 
   <section aria-labelledby="questions">
-    <h2 id="questions">Seven questions, worst first</h2>
+    <h2 id="questions">The questions, worst first</h2>
     <p class="soft">The mark in the middle of each bar is the limit.</p>
     <div class="cards">
       <article class="card" data-metric="queue">
@@ -215,12 +215,12 @@
         <div class="gauge" aria-hidden="true"><i></i></div>
         <p class="note"><b class="limit"><span data-v="greenCheck.limit">—</span> at most.</b> This is what an agent receives when the quick check passes.</p>
       </article>
-      <article class="card" data-metric="overlap">
+      <article class="card" data-metric="blocked">
         <p class="state">—</p>
         <h3>Do the agents get in each other’s way?</h3>
-        <p class="value"><b data-v="overlap.value">—</b> % of the open PRs</p>
+        <p class="value"><b data-v="blocked.value">—</b> % of tickets held up in 24&nbsp;hours</p>
         <div class="gauge" aria-hidden="true"><i></i></div>
-        <p class="note"><b class="limit"><span data-v="overlap.limit">—</span>% at most.</b> Share of the ticket PRs that change a file another open PR changes too.</p>
+        <p class="note"><b class="limit"><span data-v="blocked.limit">—</span>% at most.</b> <span data-known="blocked.value" hidden>Agents sent back <b data-v="blocked.held">—</b> of <b data-v="blocked.tickets">—</b> tickets, because another PR was changing the same files.</span><span data-known="blocked.wait" hidden> Such a ticket waited <b><span data-v="blocked.wait">—</span> min</b> before the next try.</span></p>
       </article>
       <article class="card" data-metric="reviews">
         <p class="state">—</p>
@@ -283,6 +283,7 @@
         <dl>
           <div><dt>The limits</dt><dd>The queue’s limit comes from the loop: with ten PRs in progress, it starts no new ticket. The other six are reference points, to adjust with use.</dd></div>
           <div><dt>The queue</dt><dd>The ticket PRs open on GitHub at that moment, even those waiting for an approval. The loop itself leaves those out. The repository is private: the links open only for people who have access.</dd></div>
+          <div><dt>Tickets held up</dt><dd>Of the tickets an agent finished or sent back in 24&nbsp;hours, the share sent back at least once because of another PR or ticket. The loop records each reason. The wait is the median time until the next try, and a ticket still waiting counts up to now.</dd></div>
           <div><dt>The instructions</dt><dd>AGENTS.md, the steps for a ticket, docs/loop.md, docs/orchestration.md, the checkpoint template and the engine’s rules. Tokens are estimated to within 1%.</dd></div>
           <div><dt>The engine</dt><dd>The lines that merges add to the src/ folder. A line is not progress in itself, but several days at zero mean something.</dd></div>
           <div><dt>The full check</dt><dd>The times written in the PRs merged in the last seven days, and those the loop records itself at each green check. The agents’ machines do not all run at the same speed.</dd></div>
@@ -327,11 +328,11 @@
   // Numbers inside the sentences of the page.
   for (const el of $$('[data-v]')) {
     const [id, key] = el.dataset.v.split('.');
-    el.textContent = say(metrics[id][key]);
+    el.textContent = say(metrics[id]?.[key]);
   }
   for (const el of $$('[data-known]')) {
     const [id, key] = el.dataset.known.split('.');
-    el.hidden = typeof metrics[id][key] !== 'number';
+    el.hidden = typeof metrics[id]?.[key] !== 'number';
   }
   const at = new Date(loop.at);
   $('#when').textContent = `Read from GitHub on ${longDay.format(at)} at ${clock(at)}, Paris time.`;
@@ -348,13 +349,16 @@
 
   // Cards, the worst first and the unknown last.
   const sorted = [...loop.metrics].sort((a, b) => (b.ratio ?? -1) - (a.ratio ?? -1));
-  const worst = sorted.find((m) => m.over)?.id ?? 'none';
+  const worst = sorted.find((m) => m.over && $(`[data-when="${m.id}"]`))?.id ?? 'none';
   for (const lead of $$('[data-when]')) lead.hidden = lead.dataset.when !== worst;
-  $('.cards').append(...sorted.map((m) => {
+  // The page and the engine change apart: a question without its number is not shown.
+  const asked = sorted.filter((m) => $(`[data-metric="${m.id}"]`));
+  for (const card of $$('[data-metric]')) card.hidden = !asked.some((m) => m.id === card.dataset.metric);
+  $('.cards').append(...asked.map((m) => {
     const card = $(`[data-metric="${m.id}"]`);
     if (m.over !== null) card.classList.add(m.over ? 'over' : 'fine');
     const past = m.worse === 'below' ? 'Below the minimum' : 'Over the limit';
-    card.querySelector('.state').textContent = m.over === null ? 'Not measured yet' : m.over ? past : 'Within the limit';
+    card.querySelector('.state').textContent = m.over === null ? 'Nothing to measure' : m.over ? past : 'Within the limit';
     card.querySelector('.gauge i').style.width = `${Math.min(100, (50 * (m.value ?? 0)) / m.limit)}%`;
     return card;
   }));
