@@ -192,7 +192,7 @@
         <h3>What does an agent read before it codes?</h3>
         <p class="value"><b data-v="reading.value">—</b> tokens of instructions</p>
         <div class="gauge" aria-hidden="true"><i></i></div>
-        <p class="note"><b class="limit"><span data-v="reading.limit">—</span> at most.</b> That is <b><span data-v="reading.share">—</span>%</b> of what it reads. The rest is the ticket and its spec. When the new loop launches it, it reads <b data-v="reading.launched">—</b>.</p>
+        <p class="note"><b class="limit"><span data-v="reading.limit">—</span> at most.</b> That is <b><span data-v="reading.share">—</span>%</b> of what it reads. The rest is the ticket and its spec.<span data-known="reading.byHand" hidden> An agent that a person starts reads <b data-v="reading.byHand">—</b>.</span></p>
       </article>
       <article class="card" data-metric="src">
         <p class="state">—</p>
@@ -284,7 +284,7 @@
           <div><dt>The limits</dt><dd>The queue’s limit comes from the loop: with ten PRs in progress, it starts no new ticket. The other six are reference points, to adjust with use.</dd></div>
           <div><dt>The queue</dt><dd>The ticket PRs open on GitHub at that moment, even those waiting for an approval. The loop itself leaves those out. The repository is private: the links open only for people who have access.</dd></div>
           <div><dt>Tickets held up</dt><dd>Of the tickets an agent finished or sent back in 24&nbsp;hours, the share sent back at least once because of another PR or ticket. The loop records each reason. The wait is the median time until the next try, and a ticket still waiting counts up to now.</dd></div>
-          <div><dt>The instructions</dt><dd>AGENTS.md, the steps for a ticket, docs/loop.md, docs/orchestration.md, the checkpoint template and the engine’s rules. Tokens are estimated to within 1%.</dd></div>
+          <div><dt>The instructions</dt><dd>What an agent reads when the loop launches it: AGENTS.md, the steps for a ticket, the checkpoint template and the engine’s rules, besides its prompt. Until 23&nbsp;December this page also counted docs/loop.md, which an agent that a person starts still reads, and docs/orchestration.md. Tokens are estimated to within 1%.</dd></div>
           <div><dt>The engine</dt><dd>The lines that merges add to the src/ folder. A line is not progress in itself, but several days at zero mean something.</dd></div>
           <div><dt>The full check</dt><dd>The times written in the PRs merged in the last seven days, and those the loop records itself at each green check. The agents’ machines do not all run at the same speed.</dd></div>
           <div><dt>The reviews</dt><dd>The number of spec reviews per PR, over seven days.</dd></div>
