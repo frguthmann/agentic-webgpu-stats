@@ -41,6 +41,10 @@ jobs:
           cd engine
           env -u GITHUB_TOKEN npm ci --silent --no-audit --no-fund
           node scripts/loop-stats.mjs --check --out ../site/loop.json
+      # The numbers go out without a fresh roadmap when the engine's plan changes its form.
+      - if: steps.numbers.outcome == 'success'
+        continue-on-error: true
+        run: node roadmap.mjs engine site/loop.json site/roadmap.json
       # GitHub mails the owner about each failed run: once a day is enough.
       - if: steps.numbers.outcome == 'failure'
         run: '[ "$(TZ=Europe/Paris date +%H)" != 08 ]'
@@ -65,7 +69,7 @@ jobs:
           [ "$(git log -1 --format=%s)" = "Numbers of $day" ] && exit 0
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git commit --quiet --message "Numbers of $day" site/loop.json
+          git commit --quiet --message "Numbers of $day" site/loop.json site/roadmap.json
           git push --quiet
       - if: ${{ !cancelled() }}
         run: bash alarm.sh
