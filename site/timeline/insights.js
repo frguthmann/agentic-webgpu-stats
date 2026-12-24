@@ -13,7 +13,7 @@ const share=(v,all)=>all?Math.round(100*v/all)+' %':'—';
 
 /** Reads insights.json. A failure keeps the last ones: the timeline does not depend on them. */
 async function loadInsights(signal){
- try{const r=await fetch('insights.json',{cache:'no-store',credentials:'omit',signal});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(next.version!==1)throw Error('version');INSIGHTS=next}catch(e){console.warn('insights.json: '+e.message)}
+ try{const r=await fetch('insights.json',{cache:'no-store',credentials:'omit',signal});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(![1,2].includes(next.version))throw Error('version');INSIGHTS=next.version===1?{...next,empty:next.empty.map(e=>e.bench===7?{...e,bench:8}:e)}:next}catch(e){console.warn('insights.json: '+e.message)}
 }
 /** The feed calls a gap of 10 minutes unknown. A bench that was free before and after such a gap did not work: its cause is known. */
 function withoutExplained(unknown,observedThrough){
@@ -47,7 +47,7 @@ function drawInsights(Y,barH,lanes,W,row){
  append('rect',{x:0,y:Y(0)-5,width:W,height:row,fill:'#151f29','fill-opacity':.6});drawHisLabel(svg,Y(0),layout.L,row);
  for(const e of INSIGHTS.empty){
   const a=Math.max(e.from,start),b=Math.min(e.to,end),width=timeX(b)-timeX(a);
-  if(e.bench>lanes||!CAUSE_COLORS[e.cause]||b<=a||width<.5)continue;
+  if(!lanes.includes(e.bench)||!CAUSE_COLORS[e.cause]||b<=a||width<.5)continue;
   const seg=append('rect',{x:timeX(a),y:Y(e.bench)+1,width,height:barH,fill:CAUSE_COLORS[e.cause],'fill-opacity':.8,class:'empty','data-cause':e.cause});
   seg.append(node('title',{},causeName(e.cause)+' · '+dur(e.to-e.from)));seg.addEventListener('click',ev=>{if(calm()){ev.stopPropagation();selectEmpty(e.bench,pointTime(ev))}})
  }
@@ -82,19 +82,19 @@ function emptyDetail(i,t){
 function showInsights(){
  $('noCauses').hidden=INSIGHTS.causesKnown;$('hisTotal').textContent=INSIGHTS.causesKnown?dur(hisTime()):'—';
  $('mergedTotal').textContent=INSIGHTS.pipelines.filter(p=>p.state==='merged'&&p.end>start&&p.end<=end).length;
- const writers=[metrics(1),metrics(2)],known=2*(end-start)-writers[0].u-writers[1].u,empty=writers[0].e+writers[1].e;
+ const writerIds=realBenches().filter(i=>[1,2,7].includes(i)),writers=writerIds.map(i=>metrics(i)),known=writerIds.length*(end-start)-writers.reduce((n,m)=>n+m.u,0),empty=writers.reduce((n,m)=>n+m.e,0);
  const total={},blame={};
- for(const e of INSIGHTS.empty){const t=e.bench<3?clip(e.from,e.to):0;if(!t||['silent','stopped'].includes(e.cause))continue;total[e.cause]=(total[e.cause]||0)+t;for(const by of e.by||[])blame[by]=(blame[by]||0)+t}
+ for(const e of INSIGHTS.empty){const t=writerIds.includes(e.bench)?clip(e.from,e.to):0;if(!t||['silent','stopped'].includes(e.cause))continue;total[e.cause]=(total[e.cause]||0)+t;for(const by of e.by||[])blame[by]=(blame[by]||0)+t}
  const list=Object.entries(total).sort((a,b)=>b[1]-a[1]),all=list.reduce((n,[,t])=>n+t,0),box=$('causes');
  const quote=causeName(list[0]?.[0]).replace(/^./,c=>c.toLowerCase());
  $('headline').textContent=known<60000?T('The journal says nothing about the implementers in this period.','Le journal ne dit rien des implémenteurs sur cette période.'):
-  empty<1000?T('Both implementers were busy the whole time.','Les deux implémenteurs ont été occupés tout le temps.'):
+  empty<1000?T('The implementers were busy the whole time.','Les implémenteurs ont été occupés tout le temps.'):
   T('The implementers were empty ','Les implémenteurs ont été vides ')+share(empty,known)+T(' of the time.',' du temps.')+(INSIGHTS.causesKnown&&all?T(' Main cause: ',' Cause principale : ')+quote+' ('+share(list[0][1],all)+T(' of the empty time).',' du temps vide).'):'');
  box.replaceChildren();
  for(const [k,t] of list){const line=el('div'),name=el('span'),dot=el('i'),bar=el('div'),fill=el('i');line.className='cause';dot.className='swatch';bar.className='meter';dot.style.background=fill.style.background=CAUSE_COLORS[k]||COL.e;fill.style.width=100*t/all+'%';bar.append(fill);name.append(dot,causeName(k));line.append(name,bar,el('b',dur(t)));box.append(line)}
  if(!list.length)box.append(el('p',T('No empty period with a known cause here.','Aucune période vide de cause connue ici.')));
  const top=Object.entries(blame).sort((a,b)=>b[1]-a[1]).slice(0,4);
- $('blame').textContent=top.length?T('PRs and tickets that held the others: ','PR et tickets qui retenaient les autres : ')+top.map(([n,t])=>n+' ('+dur(t)+')').join(', ')+'. '+T('Time of both benches added up.','Temps des deux postes additionné.'):'';
+ $('blame').textContent=top.length?T('PRs and tickets that held the others: ','PR et tickets qui retenaient les autres : ')+top.map(([n,t])=>n+' ('+dur(t)+')').join(', ')+'. '+T('Time of implementer benches added up.','Temps des postes d’implémentation additionné.'):'';
  showTickets()
 }
 function showAllTickets(){allTickets=true;showTickets()}

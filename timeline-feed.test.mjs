@@ -115,3 +115,34 @@ assert.equal(ids.rangePresets.nextElementSibling,ids.periodRange,'desktop contro
 assert.equal(sc.scrollWidth,sc.clientWidth,'desktop fit remains intact');
 assert.equal(read('timeZoom'),1);
 console.log('Timeline UI fixtures passed (mobile/desktop fit, viewport labels, pan, unknown, pinned copies, range controls, latest 6h refresh).');
+
+// Version-less historical feed's lane 7 is the gate, including unknown
+// intervals. The extended feed has a distinct real bench 7 and synthetic 8.
+ui.oldSeven={...ui.fixture,unknown:[{bench:7,start:origin+H,end:origin+2*H}],
+  runs:[...ui.fixture.runs,{id:'E08',key:'E08',role:'gate',pipeline:'P01',takenAt:origin+2*H,runningAt:origin+2*H,end:origin+3*H,result:'passed'}]};
+assert.equal(read('validateFeed(oldSeven).unknownByBench[8].length'),1);
+assert.equal(read('validateFeed(oldSeven).unknownByBench[7].length'),0);
+ui.newSeven={...ui.oldSeven,bench7Since:origin+2*H,
+  unknown:[{bench:7,start:origin,end:origin+2*H},{bench:8,start:origin+H,end:origin+2*H}],
+  runs:[...ui.oldSeven.runs,{id:'E07',key:'E07',role:'fix',bench:7,pipeline:'P01',takenAt:origin+2*H,runningAt:origin+2*H,end:origin+3*H,result:'done'}]};
+assert.equal(read('validateFeed(newSeven).runsByBench[7][0].role'),'fix');
+assert.equal(read('validateFeed(newSeven).runsByBench[8][0].role'),'gate');
+assert.throws(()=>read('validateFeed({...newSeven,bench7Since:undefined})'));
+assert.throws(()=>read('validateFeed({...newSeven,unknown:[]})'));
+assert.throws(()=>read('validateFeed({...newSeven,unknown:[...newSeven.unknown,{bench:9,start:newSeven.start,end:newSeven.end}]})'));
+mobile=true;sc.clientWidth=320;
+read('D=prepareData(oldSeven);range(D.start,D.end);render()');
+assert.equal(read('layout.lanes.join(",")'),'1,2,3,4,5,6,8');
+assert.equal(ids.activeLabel.textContent,'Total active (6 benches)');
+read('D=prepareData(newSeven);range(D.start,D.end);render()');
+assert.equal(read('layout.lanes.join(",")'),'1,2,3,4,5,6,7,8');
+assert.equal(ids.activeLabel.textContent,'Total active (7 benches)');
+assert.equal(read('visibleLabels.find(([i])=>i===7)[1].textContent'),'12.5 % active');
+assert.equal(read('visibleLabels.find(([i])=>i===8)[1].textContent'),'12.5 % active');
+assert.equal(read('roles[6]'),'Implementer 3');
+assert.equal(sc.scrollWidth,sc.clientWidth);
+ids.gate.checked=false;read('render()');
+assert.equal(read('layout.lanes.join(",")'),'1,2,3,4,5,6,7');
+assert.equal(read('visibleLabels.filter(([i])=>i===7).length'),2);
+assert.equal(read('visibleLabels.filter(([i])=>i===8).length'),0);
+console.log('Extended feed, legacy coverage, mobile labels and gate toggle fixtures passed.');

@@ -83,3 +83,18 @@ test('totals leave out the gaps of the journal', () => {
   assert.equal(summary.periods.all.benches[0].unknownMin, 3);
   assert.equal(data.pipelines[0].silent, 3 * MINUTE);
 });
+
+test('third implementer and gate have separate insights, with no invented pre-trial empty causes', () => {
+  const f=facts();
+  f.timeline.bench7Since=at(10);
+  f.timeline.runs.push(run('fix',7,10,12,15,'done'),run('gate',undefined,10,12,15,'passed'));
+  const {data,summary}=insightsFrom(f);
+  assert.equal(data.version,2);
+  assert.equal(data.empty.some(e=>e.bench===7&&e.from<at(10)),false);
+  assert.equal(data.empty.some(e=>e.bench===8&&e.from<at(10)),true);
+  assert.equal(summary.periods.all.benches[6].bench,'implementer 3');
+  assert.equal(summary.periods.all.benches[6].activeMin,3);
+  assert.equal(summary.periods.all.benches[7].bench,'gate');
+  assert.equal(summary.periods.all.benches[7].activeMin,3);
+  assert.equal(insightsFrom(facts()).data.version,1);
+});

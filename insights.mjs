@@ -106,15 +106,15 @@ export function silencesFrom(steps, stopped, start, now) {
   });
 }
 
-const SLOT = { 1: 'writer', 2: 'writer', 3: 'planner', 4: 'spec', 5: 'rule', 6: 'merge', 7: 'lane' };
+const SLOT = { 1: 'writer', 2: 'writer', 3: 'planner', 4: 'spec', 5: 'rule', 6: 'merge', 7: 'writer', 8: 'lane' };
 
 /** The empty periods of each bench, cut wherever the cause changes. */
-export function emptyFrom({ runs, replies, waits, silences, start, now }) {
+export function emptyFrom({ runs, replies, waits, silences, start, now, bench7Since }) {
   const cuts = [...replies.map((r) => r.at), ...waits.flatMap((w) => [w.from, w.to]), ...silences.flatMap((s) => [s.from, s.to])];
   const empty = [];
-  for (let bench = 1; bench <= 7; bench++) {
+  for (const bench of bench7Since===undefined?[1,2,3,4,5,6,8]:[1,2,3,4,5,6,7,8]) {
     const mine = runs.filter((run) => run.bench === bench).toSorted((a, b) => a.takenAt - b.takenAt);
-    let from = start;
+    let from = bench===7?Math.max(start,bench7Since):start;
     for (const run of [...mine, { takenAt: now, end: now }]) {
       const to = Math.min(run.takenAt, now);
       const inside = cuts.filter((at) => at > from && at < to);
@@ -253,14 +253,15 @@ export function insightsFrom({ timeline, steps, replies, pulls, reviews, stopped
   const byNumber = new Map(pulls.map((pull) => [pull.number, pull]));
   const info = new Map(timeline.pipelines.map((p) => [p.alias, p]));
   const aliasOf = (pr) => timeline.pipelines.find((p) => p.pr === pr)?.alias ?? null;
-  const unknown = Map.groupBy(timeline.unknown, (u) => u.bench);
+  const extended=timeline.bench7Since!==undefined;
+  const unknown = Map.groupBy(timeline.unknown, (u) => !extended&&u.bench===7?8:u.bench);
   const answers = steps.flatMap(({ at, subject }) => {
     // His yes reaches the loop as an approval, or as the retry of the step that waited for it.
     const pr = subject.match(/^(?:approve PR #|retry (?:fix|pr)-)(\d+)/)?.[1];
     return pr ? [{ at, pr: Number(pr) }] : [];
   });
   const runs = timeline.runs.map((raw) => {
-    const run = { ...raw, bench: raw.bench ?? 7, pr: info.get(raw.pipeline).pr, ticket: info.get(raw.pipeline).ticket };
+    const run = { ...raw, bench: raw.bench ?? 8, pr: info.get(raw.pipeline).pr, ticket: info.get(raw.pipeline).ticket };
     if (run.role === 'write' && steps.some((s) => Math.abs(s.at - run.end) < 2000 && s.subject === `write-${run.ticket} blocked`))
       run.answer = 'blocked';
     if (run.result !== 'failed') return run;
@@ -276,34 +277,35 @@ export function insightsFrom({ timeline, steps, replies, pulls, reviews, stopped
   const silences = silencesFrom(steps, stopped, start, now);
   // Before the first step there was no journal: a cause there would be invented.
   const first = Math.max(start, steps[0]?.at ?? now);
-  const empty = emptyFrom({ runs, replies, waits, silences, start: first, now }).filter((e) => e.to > e.from);
+  const empty = emptyFrom({ runs, replies, waits, silences, start: first, now, bench7Since:timeline.bench7Since }).filter((e) => e.to > e.from);
   const pipelines = pipelinesFrom({ runs, waits, unknown, pulls: byNumber, now, info });
   const data = {
-    ...{ version: 1, generatedAt: iso(timeline.end), causesKnown: replies.length > 0, from: first, to: now },
+    ...{ version: extended?2:1, generatedAt: iso(timeline.end), causesKnown: replies.length > 0, from: first, to: now },
     runs: Object.fromEntries(runs.filter((r) => r.why || r.answer).map(({ id, why, answer }) => [id, { why, answer }])),
     edges: edgesFrom(runs, waits),
     waits: waits.map(({ key, pipeline, pr, kind, from, to, answered, open }) => ({ key, pipeline, pr, kind, from, to, answered, open })),
-    empty,
+    empty:extended?empty:empty.map(e=>e.bench===8?{...e,bench:7}:e),
     silences,
     pipelines,
   };
-  return { data, summary: summaryFrom({ ...data, runs, unknown }) };
+  return { data, summary: summaryFrom({ ...data, runs, unknown, empty, extended }) };
 }
 
 /** The same facts as totals, in minutes and with readable dates: what an agent should read first. */
-function summaryFrom({ runs, waits, empty, silences, pipelines, unknown, from: start, to: end }) {
+function summaryFrom({ runs, waits, empty, silences, pipelines, unknown, extended, from: start, to: end }) {
   const over = (from, to) => ({
     ...{ from: iso(from), to: iso(to) },
-    benches: NAMES.map((name, i) => {
-      const mine = runs.filter((run) => run.bench === i + 1);
+    benches: (extended?[...NAMES.slice(0,6),'implementer 3',NAMES[6]]:NAMES).map((name, i) => {
+      const bench=!extended&&i===6?8:i+1;
+      const mine = runs.filter((run) => run.bench === bench);
       // Where the journal has a gap, nobody knows whether an agent works: that time is apart.
-      const gaps = unknown.get(i + 1) ?? [];
+      const gaps = unknown.get(bench) ?? [];
       const hidden = (a, b) => sum(gaps.map((u) => overlap(Math.max(a, from), Math.min(b, to), u.start, u.end)));
       const known = (a, b) => overlap(a, b, from, to) - hidden(a, b);
       const spent = (a, b) => minutes(sum(mine.map((run) => known(a(run), b(run)))));
       const causes = {};
       for (const e of empty)
-        if (e.bench === i + 1) causes[e.cause] = (causes[e.cause] ?? 0) + overlap(from, to, e.from, e.to);
+        if (e.bench === bench) causes[e.cause] = (causes[e.cause] ?? 0) + overlap(from, to, e.from, e.to);
       const why = Object.entries(causes).filter(([, ms]) => ms > 0).toSorted((a, b) => b[1] - a[1]);
       return {
         bench: name,
