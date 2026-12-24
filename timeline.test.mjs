@@ -117,3 +117,55 @@ const retry=project([...handoff,snap(13,'take write-T-0337',{'write-T-0337':writ
 assert.equal(retry.edges.filter(e=>e.kind==='publish_to_review').length,0);
 assert.throws(()=>validate({...h,runs:h.runs.map(r=>r.role==='gate'?{...r,relatedPipelines:['P1234567890abcdef']}:r)}));
 console.log('Real-shape publication handoff, ambiguity, grouped gate, and merge fixtures passed.');
+
+// Seven-day strict boundary: seed preserves an existing run, but visible spans
+// are clipped to the selected window and the alias does not depend on clipping.
+const WEEK=7*86_400_000;
+const weekEnd=ms+WEEK, weekStart=ms;
+const boundary=project([
+  snap(-3,'take a',{a:run('spec',-3,4)}),
+  snap(-2,'running a',{a:run('spec',-3,4,{runningAt:t(-2)})}),
+  snap(0,'machine',{a:run('spec',-3,4,{runningAt:t(-2)})}),
+  snap(1,'a pass',{}),
+],weekEnd);
+assert.equal(boundary.end-boundary.start,WEEK);
+assert.equal(boundary.runs[0].takenAt,weekStart);
+assert.equal(boundary.runs[0].runningAt,weekStart);
+assert.equal(boundary.runs[0].end,t(1));
+assert.equal(boundary.runs[0].id,project([snap(-3,'take a',{a:run('spec',-3,4)}),snap(1,'a pass',{})],t(2),5000).runs[0].id);
+assert.throws(()=>project([],weekEnd,WEEK+1));
+assert.throws(()=>validate({...boundary,start:weekStart-1}));
+const seedDir=mkdtempSync(join(tmpdir(),'timeline-week-seed-'));
+try {
+  const g=(args,env={})=>execFileSync('git',['-C',seedDir,...args],{env:{...process.env,...env},stdio:'pipe'}).toString().trim();
+  g(['init','-q']);g(['config','user.email','fixture@example.invalid']);g(['config','user.name','Fixture']);
+  const commit=(at,subject,runs)=>{
+    writeFileSync(join(seedDir,'loop-state.json'),JSON.stringify({runs}));
+    g(['add','loop-state.json']);
+    const when=new Date(at).toISOString();
+    g(['commit','--allow-empty','-qm',subject],{GIT_AUTHOR_DATE:when,GIT_COMMITTER_DATE:when});
+  };
+  commit(t(-10),'older excluded',{});
+  commit(t(-2),'seed a',{a:run('spec',-2,4)});
+  commit(t(0),'boundary',{a:run('spec',-2,4)});
+  commit(t(1),'a pass',{});
+  g(['update-ref','refs/remotes/origin/agent-loop',g(['rev-parse','HEAD'])]);
+  const rows=journal(seedDir,weekEnd);
+  assert.deepEqual(rows.map(r=>r.subject),['seed a','boundary','a pass']);
+  assert.equal(project(rows,weekEnd).runs[0].takenAt,weekStart);
+} finally {rmSync(seedDir,{recursive:true,force:true});}
+const sameSecond=project([
+  {at:t(1),subject:'take a',state:{runs:{a:{...run('spec',1,4),takenAt:t(1)+200}}}},
+  {at:t(1),subject:'a pass',state:{runs:{}}},
+],t(2),2000);
+assert.equal(sameSecond.runs[0].end,t(1)+200);
+const many=[];
+for(let i=0;i<20_000;i++){
+  const n=i*20;
+  many.push(snap(n,'take a',{a:run('spec',n,4)}),snap(n+1,'a pass',{}));
+}
+const started=performance.now();
+const big=project(many,t(400_000));
+assert.equal(big.runs.length,20_000);
+assert.equal(big.edges.length,0);
+console.log('Seven-day boundary, Git seed and 20,000-run indexed projection passed in '+Math.round(performance.now()-started)+' ms.');
