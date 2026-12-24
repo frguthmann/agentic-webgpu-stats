@@ -8,7 +8,7 @@ const DAY = 86_400_000;
 const MAX_GAP = 600_000;
 const ROLES = new Set(['planner','write','fix','spec','rule','gate','merge']);
 const RESULTS = new Set(['passed','failed','done','merged','ended','in_progress']);
-const KINDS = new Set(['review_to_gate','passed_to_merge','review_to_fix']);
+const KINDS = new Set(['review_to_gate','passed_to_merge','publish_to_review']);
 const ticketId = x => typeof x === 'string' && /^T-[0-9]{4}$/.test(x);
 const positive = x => Number.isSafeInteger(x) && x > 0;
 const time = x => Number.isSafeInteger(x) && x >= 0;
@@ -27,16 +27,18 @@ const terminal = (subject,key) => {
 function readRun(r, at) {
   if (!r || !ROLES.has(r.role) || !time(r.takenAt) || r.takenAt>at) return null;
   if (r.role!=='gate' && !benchId(r.bench)) return null;
-  const runningAt = time(r.runningAt) && r.runningAt>=r.takenAt && r.runningAt<=at ? r.runningAt : undefined;
+  const runningAt = time(r.runningAt) && r.runningAt>=r.takenAt && r.runningAt<=at ? r.runningAt : r.role==='merge'?r.takenAt:undefined;
   const pr = positive(r.pr)?r.pr:undefined;
-  const ticket=ticketId(r.ticket)?r.ticket:undefined;
+  const fromBranch=typeof r.branch==='string'?/^task\/(T-[0-9]{4})-/.exec(r.branch)?.[1]:undefined;
+  const direct=ticketId(r.ticket)?r.ticket:undefined;
+  const ticket=direct&&fromBranch&&direct!==fromBranch?undefined:direct??fromBranch;
   const bench = r.role==='gate'?undefined:r.bench;
   // Aliases use fields already in the public projection, not private names or SHAs.
-  const pipeline=alias('P',pr?'pr':ticket?'ticket':'single',pr??ticket??r.takenAt);
-  return {id:alias('E',r.role,r.takenAt,bench??7,pipeline),role:r.role,pipeline,
+  const members=r.role==='gate'&&Array.isArray(r.members)?r.members.filter(m=>positive(m?.pr)&&typeof m.head==='string'&&typeof m.tree==='string').map(m=>({pr:m.pr,head:m.head,tree:m.tree})):[];
+  return {id:alias('E',r.role,r.takenAt,bench??7,pr??ticket??null),role:r.role,
     takenAt:r.takenAt,runningAt,bench,pr,ticket,
     // These are private matching fields, stripped before serialization.
-    head:typeof r.head==='string'?r.head:null,tree:typeof r.tree==='string'?r.tree:null};
+    head:typeof r.head==='string'?r.head:null,tree:typeof r.tree==='string'?r.tree:null,members};
 }
 export function project(snapshots, now, duration=DAY) {
   if (!time(now) || !positive(duration) || duration>DAY) throw Error('Invalid timeline window');
@@ -80,7 +82,10 @@ export function project(snapshots, now, duration=DAY) {
     }
     if(invalid && previous!==null) missing(previous,at);
     for(const [key,r] of open){
-      if(next.get(key)?.id!==r.id) finish(r,at,terminal(snapshot.subject??'',key));
+      if(next.get(key)?.id!==r.id) {
+        const result=terminal(snapshot.subject??'',key);
+        finish({...r,explicitWriteDone:r.role==='write'&&key==='write-'+r.ticket&&result==='done'},at,result);
+      }
     }
     open.clear();
     for(const [key,r] of next) open.set(key,r);
@@ -102,30 +107,62 @@ export function project(snapshots, now, duration=DAY) {
     }
   }
   completed.sort((a,b)=>a.takenAt-b.takenAt||a.id.localeCompare(b.id));
-  const edges=[];
+  // Ticket/PR identity is inferred only from the strict task branch convention or
+  // an explicit ticket in the journal. Both directions must be unambiguous.
+  const ticketPrs=new Map(), prTickets=new Map();
+  const link=(map,key,value)=>{const values=map.get(key)??new Set();values.add(value);map.set(key,values);};
+  for(const r of completed)if(r.ticket&&r.pr){link(ticketPrs,r.ticket,r.pr);link(prTickets,r.pr,r.ticket);}
+  const unique=(map,k)=>map.get(k)?.size===1?[...map.get(k)][0]:undefined;
+  const canonical=(pr,ticket,at)=>{
+    const t=ticket??(pr?unique(prTickets,pr):undefined);
+    const p=t?unique(ticketPrs,t):undefined;
+    // A ticket without a PR observation still has a useful independent pipeline.
+    if(t&&(!pr||p===pr)&&(!p||unique(prTickets,p)===t)&&(!ticketPrs.has(t)||p))
+      return {alias:alias('P','ticket',t),ticket:t,...(p?{pr:p,prUrl:prHref(p)}:{})};
+    if(pr)return {alias:alias('P','pr',pr),pr,prUrl:prHref(pr)};
+    if(ticket)return {alias:alias('P','ticket',ticket),ticket};
+    return {alias:alias('P','single',at)};
+  };
+  const pipelines=new Map();
+  const register=p=>{pipelines.set(p.alias,p);return p.alias;};
+  for(const r of completed) {
+    r.pipeline=register(canonical(r.pr,r.ticket,r.takenAt));
+    const related=[...new Set(r.members.map(m=>register(canonical(m.pr,undefined,r.takenAt))))].filter(p=>p!==r.pipeline);
+    if(related.length)r.relatedPipelines=related.sort();
+  }
+  const edges=[], edgeKeys=new Set();
+  const add=(a,b,kind)=>{
+    if(!a)return;
+    const k=JSON.stringify([a.id,b.id,kind]);if(edgeKeys.has(k))return;
+    edgeKeys.add(k);edges.push({from:a.id,to:b.id,kind});
+  };
+  const memberMatches=(r,pr,head,tree)=>r.members.some(m=>m.pr===pr&&m.head===head&&m.tree===tree)||(r.pr===pr&&r.head===head&&r.tree===tree);
   for(let i=0;i<completed.length;i++){
     const b=completed[i];
-    if(!b.pr || !b.head) continue;
-    // Use matching observed PR heads, plus exact tested tree for gates and merges.
-    // Mere timing or pipeline proximity is not enough to create a dependency.
-    const eligible=completed.slice(0,i).filter(a=>a.pr===b.pr&&a.head===b.head&&a.end<=b.takenAt&&!a.open);
-    const add=(a,kind)=>{if(a) edges.push({from:a.id,to:b.id,kind});};
-    if(b.role==='gate' && b.tree){
-      for(const role of ['spec','rule']) add(eligible.findLast(a=>a.role===role&&a.result==='passed'&&a.tree===b.tree),'review_to_gate');
+    const earlier=completed.slice(0,i).filter(a=>a.end<=b.takenAt&&!a.open);
+    // Strict head/tree evidence for reviews and gates, including grouped gates.
+    if(b.role==='gate'){
+      const members=b.members.length?b.members:(b.pr&&b.head&&b.tree?[b]:[]);
+      for(const m of members)for(const role of ['spec','rule'])
+        add(earlier.findLast(a=>a.role===role&&a.result==='passed'&&a.pr===m.pr&&a.head===m.head&&a.tree===m.tree),b,'review_to_gate');
     }
-    if(b.role==='merge' && b.tree) add(eligible.findLast(a=>a.role==='gate'&&a.result==='passed'&&a.tree===b.tree),'passed_to_merge');
-    // A failed review preceding a fix is not itself proof that it caused the fix; omit the edge.
+    if(b.role==='merge'&&b.pr&&b.head&&b.tree)
+      add(earlier.findLast(a=>a.role==='gate'&&a.result==='passed'&&memberMatches(a,b.pr,b.head,b.tree)),b,'passed_to_merge');
+    // Publication handoff: a unique completed writer for an unambiguous ticket/PR,
+    // with an explicit "done" journal answer. This is identity/order evidence,
+    // not a claim that the writer's unrecorded output SHA equals the review SHA.
+    if((b.role==='spec'||b.role==='rule')&&b.pr){
+      const p=pipelines.get(b.pipeline);
+      const writes=p?.ticket?completed.filter(w=>w.role==='write'&&w.ticket===p.ticket):[];
+      if(p?.pr===b.pr&&writes.length===1&&writes[0].explicitWriteDone&&writes[0].end<=b.takenAt&&!writes[0].open){
+        const prevReview=earlier.some(a=>a.role===b.role&&a.pr===b.pr&&a.takenAt>=writes[0].end);
+        if(!prevReview)add(writes[0],b,'publish_to_review');
+      }
+    }
   }
-  const pipelines=new Map();
-  const runs=completed.map(r=>{
-    const p=pipelines.get(r.pipeline)??{alias:r.pipeline};
-    if(r.pr){p.pr=r.pr;p.prUrl=prHref(r.pr);}
-    if(r.ticket)p.ticket=r.ticket;
-    pipelines.set(r.pipeline,p);
-    return {id:r.id,key:r.id,role:r.role,pipeline:r.pipeline,takenAt:r.takenAt,end:r.end,result:r.result,
-      ...(r.bench!==undefined?{bench:r.bench}:{}),...(r.runningAt!==undefined?{runningAt:r.runningAt}:{}),
-      ...(r.open?{open:true}:{})};
-  });
+  const runs=completed.map(r=>({id:r.id,key:r.id,role:r.role,pipeline:r.pipeline,takenAt:r.takenAt,end:r.end,result:r.result,
+    ...(r.bench!==undefined?{bench:r.bench}:{}),...(r.runningAt!==undefined?{runningAt:r.runningAt}:{}),
+    ...(r.relatedPipelines?{relatedPipelines:r.relatedPipelines}:{}),...(r.open?{open:true}:{})}));
   const result={start,end,observedThrough,runs,edges,observations:[],pipelines:[...pipelines.values()],unknown:compact};
   validate(result);
   return result;
@@ -146,10 +183,11 @@ export function validate(d) {
     ok(p.ticket===undefined||ticketId(p.ticket));ps.add(p.alias);
   }
   for(const r of d.runs){
-    ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open']));
+    ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open','relatedPipelines']));
     ok(publicAlias(r.id,'E')&&r.key===r.id&&!ids.has(r.id)&&ROLES.has(r.role)&&ps.has(r.pipeline)&&RESULTS.has(r.result));
     ok(time(r.takenAt)&&time(r.end)&&r.takenAt<=r.end&&r.end<=d.end);
     ok(r.role==='gate'?r.bench===undefined:benchId(r.bench));
+    ok(r.relatedPipelines===undefined||r.role==='gate'&&Array.isArray(r.relatedPipelines)&&r.relatedPipelines.length>0&&new Set(r.relatedPipelines).size===r.relatedPipelines.length&&r.relatedPipelines.every(p=>p!==r.pipeline&&ps.has(p)));
     ok(r.runningAt===undefined||(time(r.runningAt)&&r.runningAt>=r.takenAt&&r.runningAt<=r.end));
     ok(r.open===undefined?r.result!=='in_progress':r.open===true&&r.result==='in_progress'&&r.end===d.observedThrough);
     ids.add(r.id);
