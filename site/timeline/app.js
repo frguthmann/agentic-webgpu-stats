@@ -52,7 +52,7 @@ function maxTimeZoom(viewport=sc.clientWidth||810){
  const {L,R,base}=chartWidth(viewport);
  return Math.max(1,Math.min(128,(MAX_CHART_WIDTH-L-R)/base))
 }
-const realBenches=()=>D.bench7Since===undefined?[1,2,3,4,5,6]:[1,2,3,4,5,6,7];
+const realBenches=()=>D.bench7Since===undefined?[1,2,3,4,5,6]:[1,2,7,3,4,5,6];
 const shownBenches=()=>$('gate').checked?[...realBenches(),8]:realBenches();
 function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?45:57,lanes=shownBenches(),H=top+row*(lanes.length+1)+34;return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
 function timeX(t){return layout.L+(t-start)/(end-start)*layout.P}
