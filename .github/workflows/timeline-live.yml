@@ -1,0 +1,80 @@
+# Lightweight public timeline only. The hourly Pages deployment and alarm are independent.
+name: timeline live
+on:
+  schedule:
+    - cron: '2,12,22,32,42,52 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/timeline-live.yml'
+      - 'publish-timeline.sh'
+      - 'publish-timeline.test.sh'
+      - 'timeline-feed.test.mjs'
+      - 'site/timeline/feed.js'
+      - 'timeline.mjs'
+      - 'timeline.test.mjs'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    concurrency:
+      group: timeline-live-publish
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Validate exporter, publisher and feed selection
+        run: |
+          node timeline.test.mjs
+          node timeline-feed.test.mjs
+          bash publish-timeline.test.sh
+      # Read just the private journal branch, without checking out engine code,
+      # installing packages, or passing the read credential to the exporter.
+      - name: Read journal
+        env:
+          GITHUB_TOKEN: ${{ secrets.ENGINE_READ_TOKEN }}
+        run: |
+          basic=$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" \
+            clone --quiet --single-branch --branch agent-loop --no-checkout --no-tags \
+            https://github.com/frguthmann/agentic_webgpu "$RUNNER_TEMP/timeline-engine"
+      - name: Project and publish only validated JSON
+        run: |
+          node timeline.mjs "$RUNNER_TEMP/timeline-engine" "$RUNNER_TEMP/timeline.json"
+          bash publish-timeline.sh "$RUNNER_TEMP/timeline.json"
+      - if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/timeline-engine" "$RUNNER_TEMP/timeline.json" "$RUNNER_TEMP/timeline.json.tmp"
+
+  # Optional environment Wait timer = 10 minutes (repository owner sets it).
+  # Cron is the fallback if the timer is absent or GitHub delays a run.
+  next:
+    needs: publish
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: timeline-ten-minutes
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: repos/${{ github.repository }}/actions/workflows/timeline-live.yml
+        run: |
+          read -r newest started < <(gh api "$WORKFLOW/runs?per_page=1" \
+            --jq '.workflow_runs[0] | "\(.id) \(.run_started_at)"')
+          waited=$(($(date +%s) - $(date -d "$started" +%s)))
+          # Never form a rapid dispatch loop if the wait timer is missing.
+          if [ "$newest" = "$GITHUB_RUN_ID" ] && [ "$waited" -gt 540 ]; then
+            gh api --method POST "$WORKFLOW/dispatches" --raw-field ref=main
+          else
+            echo "Superseded or wait timer not yet configured; cron remains enabled."
+          fi
