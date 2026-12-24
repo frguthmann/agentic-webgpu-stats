@@ -1,0 +1,171 @@
+import { strict as assert } from 'node:assert';
+import { project, validate } from './timeline.mjs';
+const ms=1_798_000_000_000;
+const t=n=>ms+n*1000;
+const run=(role,sec,bench,extras={})=>({role,takenAt:t(sec),bench,pr:42,head:'private-head',tree:'private-tree',secret:'must-not-publish',...extras});
+const snap=(sec,subject,runs)=>({at:t(sec),subject,state:{runs,private:'must-not-publish'}});
+const data=project([
+  snap(0,'seed',{}),
+  snap(1,'take spec-private',{a:run('spec',1,4)}),
+  snap(2,'running spec-private',{a:run('spec',1,4,{runningAt:t(2)})}),
+  snap(4,'a pass',{}),
+  snap(5,'take rule-private',{b:run('rule',5,5)}),
+  snap(6,'running rule-private',{b:run('rule',5,5,{runningAt:t(6)})}),
+  snap(7,'b pass',{}),
+  snap(8,'take gate-private',{c:run('gate',8,undefined)}),
+  snap(9,'running gate-private',{c:run('gate',8,undefined,{runningAt:t(9)})}),
+  snap(12,'c pass (1 PRs)',{}),
+  snap(13,'take merge-private',{d:run('merge',13,6)}),
+  snap(14,'d merged',{}),
+  snap(15,'take write-private',{e:run('write',15,1,{pr:undefined,ticket:'T-1234'})}),
+  snap(16,'running write-private',{e:run('write',15,1,{pr:undefined,ticket:'T-1234',runningAt:t(16)})}),
+  snap(17,'machine',{e:run('write',15,1,{pr:undefined,ticket:'T-1234',runningAt:t(16)})}),
+],t(18),18_000);
+assert.equal(data.runs.length,5);
+assert.equal(data.edges.length,3);
+assert.equal(data.runs.at(-1).open,true);
+assert.equal(data.runs.at(-1).end,t(17));
+assert.equal(data.unknown.length,7);
+assert.equal(data.observedThrough,t(17));
+assert.ok(data.unknown.every(x=>x.start===t(17)&&x.end===t(18)));
+const json=JSON.stringify(data);
+for(const value of ['private-head','private-tree','must-not-publish','spec-private'])assert.ok(!json.includes(value));
+assert.ok(data.pipelines.some(p=>p.prUrl==='https://github.com/frguthmann/Agentic_WebGPU/pull/42'));
+assert.ok(data.pipelines.some(p=>p.ticket==='T-1234'));
+assert.throws(()=>validate({...data,leak:'private'}));
+assert.throws(()=>validate({...data,pipelines:[{alias:'P1234567890abcdef',pr:42,prUrl:'https://example.org'}]}));
+const changed=project([
+  snap(1,'take a',{a:run('spec',1,4)}),
+  snap(2,'a pass',{}),
+  snap(3,'take b',{b:run('gate',3,undefined,{head:'different'})}),
+],t(4),4_000);
+assert.equal(changed.edges.length,0);
+assert.equal(data.runs[0].id,changed.runs[0].id);
+assert.equal(data.runs[0].pipeline,changed.runs[0].pipeline);
+const stale=project([snap(0,'seed',{}),snap(700,'machine',{})],t(701),701_000);
+assert.ok(stale.unknown.every(u=>u.start===t(0)&&u.end===t(701)));
+const lost=project([snap(1,'take a',{a:run('write',1,1)}),snap(2,'machine',{})],t(2),2000);
+assert.equal(lost.runs[0].result,'ended');
+assert.equal(lost.runs[0].open,undefined);
+const missing=project([snap(1,'take a',{a:run('write',1,undefined)}),snap(2,'machine',{})],t(3),3000);
+assert.ok(missing.unknown.every(u=>u.start===t(0)&&u.end===t(3)));
+const empty=project([],t(1),1000);
+assert.equal(empty.observedThrough,null);assert.equal(empty.unknown.length,7);
+console.log('Public timeline fixtures passed.');
+// Exercise the real Git reader, including UTF-8 byte lengths and the pre-window seed.
+const { mkdtempSync, writeFileSync, rmSync }=await import('node:fs');
+const { tmpdir }=await import('node:os');
+const { join }=await import('node:path');
+const { execFileSync }=await import('node:child_process');
+const { journal }=await import('./timeline.mjs');
+const dir=mkdtempSync(join(tmpdir(),'timeline-fixture-'));
+try {
+  const g=(args,env={})=>execFileSync('git',['-C',dir,...args],{env:{...process.env,...env},stdio:'pipe'}).toString().trim();
+  g(['init','-q']);
+  g(['config','user.email','fixture@example.invalid']); g(['config','user.name','Fixture']);
+  const commit=(at,subject,runs)=>{
+    writeFileSync(join(dir,'loop-state.json'),JSON.stringify({runs,private:'é漢字'}));
+    g(['add','loop-state.json']);
+    const when=new Date(at).toISOString();
+    g(['commit','-qm',subject],{GIT_AUTHOR_DATE:when,GIT_COMMITTER_DATE:when});
+  };
+  commit(t(0),'seed',{});
+  commit(t(1),'take a',{a:run('spec',1,4)});
+  commit(t(2),'a pass',{});
+  g(['update-ref','refs/remotes/origin/agent-loop',g(['rev-parse','HEAD'])]);
+  const rows=journal(dir,t(3));
+  assert.equal(rows.length,3); assert.equal(rows[1].state.private,'é漢字');
+  const actual=project(rows,t(3),3000);
+  assert.equal(actual.runs[0].result,'passed');
+  assert.ok(!JSON.stringify(actual).includes('é漢字'));
+} finally {rmSync(dir,{recursive:true,force:true});}
+console.log('Git journal integration fixture passed.');
+
+// Real journal run shapes: write has ticket only; PR actors have branch only.
+const writer=(sec,bench=1)=>({...run('write',sec,bench),pr:undefined,head:undefined,tree:undefined,ticket:'T-0337'});
+const review=(role,sec,bench,pr=42)=>run(role,sec,bench,{pr,ticket:undefined,branch:'task/T-0337-private-slug'});
+const handoff=[
+  snap(0,'seed',{}),
+  snap(1,'take write-T-0337',{'write-T-0337':writer(1)}),
+  snap(2,'running write-T-0337',{'write-T-0337':{...writer(1),runningAt:t(2)}}),
+  snap(3,'write-T-0337 done',{}),
+  snap(4,'take review-private',{s:review('spec',4,4)}),
+  snap(5,'s pass',{}),
+  snap(6,'take rule-private',{r:review('rule',6,5)}),
+  snap(7,'r pass',{}),
+  snap(8,'take grouped gate',{g:run('gate',8,undefined,{branch:'task/T-0337-private-slug',members:[{pr:42,head:'private-head',tree:'private-tree'},{pr:43,head:'other-private-head',tree:'other-private-tree'}]})}),
+  snap(9,'g pass (2 PRs)',{}),
+  snap(10,'take merge',{m:review('merge',10,6)}),
+  snap(12,'machine',{}),
+];
+const h=project(handoff,t(13),13000);
+assert.equal(h.runs[0].pipeline,h.runs[1].pipeline);
+assert.equal(h.runs[0].pipeline,h.runs[2].pipeline);
+assert.equal(h.edges.filter(e=>e.kind==='publish_to_review').length,2);
+assert.equal(h.edges.filter(e=>e.kind==='review_to_gate').length,2);
+assert.equal(h.edges.filter(e=>e.kind==='passed_to_merge').length,1);
+assert.equal(h.runs.find(r=>r.role==='gate').relatedPipelines.length,1);
+assert.equal(h.runs.find(r=>r.role==='merge').runningAt,t(10));
+assert.equal(h.runs.find(r=>r.role==='merge').result,'ended');
+assert.ok(!JSON.stringify(h).includes('private'));
+assert.ok(!JSON.stringify(h).includes('branch'));
+const ambiguous=project([...handoff,snap(13,'take competing review',{x:review('rule',13,5,44)})],t(14),14000);
+assert.equal(ambiguous.edges.filter(e=>e.kind==='publish_to_review').length,0);
+assert.notEqual(ambiguous.runs[0].pipeline,ambiguous.runs[1].pipeline);
+assert.equal(ambiguous.runs[0].id,h.runs[0].id);
+const retry=project([...handoff,snap(13,'take write-T-0337',{'write-T-0337':writer(13)})],t(14),14000);
+assert.equal(retry.edges.filter(e=>e.kind==='publish_to_review').length,0);
+assert.throws(()=>validate({...h,runs:h.runs.map(r=>r.role==='gate'?{...r,relatedPipelines:['P1234567890abcdef']}:r)}));
+console.log('Real-shape publication handoff, ambiguity, grouped gate, and merge fixtures passed.');
+
+// Seven-day strict boundary: seed preserves an existing run, but visible spans
+// are clipped to the selected window and the alias does not depend on clipping.
+const WEEK=7*86_400_000;
+const weekEnd=ms+WEEK, weekStart=ms;
+const boundary=project([
+  snap(-3,'take a',{a:run('spec',-3,4)}),
+  snap(-2,'running a',{a:run('spec',-3,4,{runningAt:t(-2)})}),
+  snap(0,'machine',{a:run('spec',-3,4,{runningAt:t(-2)})}),
+  snap(1,'a pass',{}),
+],weekEnd);
+assert.equal(boundary.end-boundary.start,WEEK);
+assert.equal(boundary.runs[0].takenAt,weekStart);
+assert.equal(boundary.runs[0].runningAt,weekStart);
+assert.equal(boundary.runs[0].end,t(1));
+assert.equal(boundary.runs[0].id,project([snap(-3,'take a',{a:run('spec',-3,4)}),snap(1,'a pass',{})],t(2),5000).runs[0].id);
+assert.throws(()=>project([],weekEnd,WEEK+1));
+assert.throws(()=>validate({...boundary,start:weekStart-1}));
+const seedDir=mkdtempSync(join(tmpdir(),'timeline-week-seed-'));
+try {
+  const g=(args,env={})=>execFileSync('git',['-C',seedDir,...args],{env:{...process.env,...env},stdio:'pipe'}).toString().trim();
+  g(['init','-q']);g(['config','user.email','fixture@example.invalid']);g(['config','user.name','Fixture']);
+  const commit=(at,subject,runs)=>{
+    writeFileSync(join(seedDir,'loop-state.json'),JSON.stringify({runs}));
+    g(['add','loop-state.json']);
+    const when=new Date(at).toISOString();
+    g(['commit','--allow-empty','-qm',subject],{GIT_AUTHOR_DATE:when,GIT_COMMITTER_DATE:when});
+  };
+  commit(t(-10),'older excluded',{});
+  commit(t(-2),'seed a',{a:run('spec',-2,4)});
+  commit(t(0),'boundary',{a:run('spec',-2,4)});
+  commit(t(1),'a pass',{});
+  g(['update-ref','refs/remotes/origin/agent-loop',g(['rev-parse','HEAD'])]);
+  const rows=journal(seedDir,weekEnd);
+  assert.deepEqual(rows.map(r=>r.subject),['seed a','boundary','a pass']);
+  assert.equal(project(rows,weekEnd).runs[0].takenAt,weekStart);
+} finally {rmSync(seedDir,{recursive:true,force:true});}
+const sameSecond=project([
+  {at:t(1),subject:'take a',state:{runs:{a:{...run('spec',1,4),takenAt:t(1)+200}}}},
+  {at:t(1),subject:'a pass',state:{runs:{}}},
+],t(2),2000);
+assert.equal(sameSecond.runs[0].end,t(1)+200);
+const many=[];
+for(let i=0;i<20_000;i++){
+  const n=i*20;
+  many.push(snap(n,'take a',{a:run('spec',n,4)}),snap(n+1,'a pass',{}));
+}
+const started=performance.now();
+const big=project(many,t(400_000));
+assert.equal(big.runs.length,20_000);
+assert.equal(big.edges.length,0);
+console.log('Seven-day boundary, Git seed and 20,000-run indexed projection passed in '+Math.round(performance.now()-started)+' ms.');

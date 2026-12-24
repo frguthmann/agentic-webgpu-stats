@@ -45,6 +45,13 @@ jobs:
       - if: steps.numbers.outcome == 'success'
         continue-on-error: true
         run: node roadmap.mjs engine site/loop.json site/roadmap.json
+      # Publish only the validated timeline projection, never the private journal itself.
+      # The full clone is already present; this step needs no token or network access.
+      - if: steps.numbers.outcome == 'success'
+        continue-on-error: true
+        run: |
+          node timeline.test.mjs
+          node timeline.mjs engine site/timeline.json
       # GitHub mails the owner about each failed run: once a day is enough.
       - if: steps.numbers.outcome == 'failure'
         run: '[ "$(TZ=Europe/Paris date +%H)" != 08 ]'
