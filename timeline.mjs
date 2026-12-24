@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync, renameSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const DAY = 86_400_000;
+const WEEK = 7 * 86_400_000;
 const MAX_GAP = 600_000;
 const ROLES = new Set(['planner','write','fix','spec','rule','gate','merge']);
 const RESULTS = new Set(['passed','failed','done','merged','ended','in_progress']);
@@ -40,8 +40,8 @@ function readRun(r, at) {
     // These are private matching fields, stripped before serialization.
     head:typeof r.head==='string'?r.head:null,tree:typeof r.tree==='string'?r.tree:null,members};
 }
-export function project(snapshots, now, duration=DAY) {
-  if (!time(now) || !positive(duration) || duration>DAY) throw Error('Invalid timeline window');
+export function project(snapshots, now, duration=WEEK) {
+  if (!time(now) || !positive(duration) || duration>WEEK) throw Error('Invalid timeline window');
   const start=Math.max(0,now-duration), end=now;
   let previous=null, observedThrough=null, previousInvalid=false;
   const open=new Map(), completed=[], unknown=[];
@@ -53,18 +53,18 @@ export function project(snapshots, now, duration=DAY) {
   }
   function finish(r, at, result, stillOpen=false) {
     const until=Math.max(r.takenAt,r.runningAt??0,at);
-    if (until<start || r.takenAt>end) return;
+    if (until<=start || r.takenAt>end) return;
     completed.push({...r,end:Math.min(end,until),result,...(stillOpen?{open:true}:{})});
   }
   for(const snapshot of snapshots) {
     if(!time(snapshot.at)||snapshot.at>now||!snapshot.state?.runs||typeof snapshot.state.runs!=='object'||Array.isArray(snapshot.state.runs)) throw Error('Invalid journal snapshot');
     // Git timestamps have one-second resolution; a recorded run can carry milliseconds in that second.
-    const at=Math.min(now, Math.max(snapshot.at, ...Object.values(snapshot.state.runs).flatMap(r=>[r?.takenAt,r?.runningAt].filter(t=>time(t)&&t<=snapshot.at+999&&t<=now))));
-    if(previous!==null && at<previous) throw Error('Journal clock moved backwards');
+    const at=Math.min(now, Math.max(previous??0,snapshot.at, ...Object.values(snapshot.state.runs).flatMap(r=>[r?.takenAt,r?.runningAt].filter(t=>time(t)&&t<=snapshot.at+999&&t<=now))));
+    const clockMovedBack=previous!==null&&snapshot.at<Math.floor(previous/1000)*1000;
     if(previous===null) missing(start,at);
     else if(at-previous>MAX_GAP || previousInvalid) missing(previous,at);
     const next=new Map(), used=new Set();
-    let invalid=false;
+    let invalid=clockMovedBack;
     for(const [key,raw] of Object.entries(snapshot.state.runs)) {
       if(raw?.role==='atelier') continue; // non-lane role
       if(!ROLES.has(raw?.role)){invalid=true;continue;}
@@ -132,36 +132,56 @@ export function project(snapshots, now, duration=DAY) {
   }
   const edges=[], edgeKeys=new Set();
   const add=(a,b,kind)=>{
-    if(!a)return;
+    if(!a||a.takenAt>=b.takenAt)return;
     const k=JSON.stringify([a.id,b.id,kind]);if(edgeKeys.has(k))return;
     edgeKeys.add(k);edges.push({from:a.id,to:b.id,kind});
   };
-  const memberMatches=(r,pr,head,tree)=>r.members.some(m=>m.pr===pr&&m.head===head&&m.tree===tree)||(r.pr===pr&&r.head===head&&r.tree===tree);
-  for(let i=0;i<completed.length;i++){
-    const b=completed[i];
-    const earlier=completed.slice(0,i).filter(a=>a.end<=b.takenAt&&!a.open);
-    // Strict head/tree evidence for reviews and gates, including grouped gates.
+  // Sweep by completion time and index exact evidence. This avoids scanning all
+  // earlier runs for each event over a seven-day journal.
+  const key=(...parts)=>JSON.stringify(parts);
+  const reviewDone=new Map(), gateDone=new Map(), reviewSeen=new Map(), writesByTicket=new Map();
+  for(const r of completed)if(r.role==='write'&&r.ticket){
+    const writes=writesByTicket.get(r.ticket)??[];writes.push(r);writesByTicket.set(r.ticket,writes);
+  }
+  const byEnd=completed.filter(a=>!a.open).sort((a,b)=>a.end-b.end||a.takenAt-b.takenAt||a.id.localeCompare(b.id));
+  let cursor=0;
+  function index(a){
+    if((a.role==='spec'||a.role==='rule')&&a.pr){
+      if(a.result==='passed'&&a.head&&a.tree)
+        reviewDone.set(key(a.role,a.pr,a.head,a.tree),a);
+    }
+    if(a.role==='gate'&&a.result==='passed'){
+      const members=a.members.length?a.members:(a.pr&&a.head&&a.tree?[a]:[]);
+      for(const m of members)gateDone.set(key(m.pr,m.head,m.tree),a);
+    }
+  }
+  for(const b of completed){
+    while(cursor<byEnd.length&&byEnd[cursor].end<=b.takenAt){
+      // At equal timestamps, add() rejects a dependency unless the source
+      // began earlier. No ordering is fabricated for simultaneous zero spans.
+      index(byEnd[cursor++]);
+    }
     if(b.role==='gate'){
       const members=b.members.length?b.members:(b.pr&&b.head&&b.tree?[b]:[]);
       for(const m of members)for(const role of ['spec','rule'])
-        add(earlier.findLast(a=>a.role===role&&a.result==='passed'&&a.pr===m.pr&&a.head===m.head&&a.tree===m.tree),b,'review_to_gate');
+        add(reviewDone.get(key(role,m.pr,m.head,m.tree)),b,'review_to_gate');
     }
     if(b.role==='merge'&&b.pr&&b.head&&b.tree)
-      add(earlier.findLast(a=>a.role==='gate'&&a.result==='passed'&&memberMatches(a,b.pr,b.head,b.tree)),b,'passed_to_merge');
+      add(gateDone.get(key(b.pr,b.head,b.tree)),b,'passed_to_merge');
     // Publication handoff: a unique completed writer for an unambiguous ticket/PR,
-    // with an explicit "done" journal answer. This is identity/order evidence,
-    // not a claim that the writer's unrecorded output SHA equals the review SHA.
+    // with an explicit done journal answer. No unrecorded output SHA is claimed.
     if((b.role==='spec'||b.role==='rule')&&b.pr){
       const p=pipelines.get(b.pipeline);
-      const writes=p?.ticket?completed.filter(w=>w.role==='write'&&w.ticket===p.ticket):[];
+      const writes=p?.ticket?writesByTicket.get(p.ticket)??[]:[];
       if(p?.pr===b.pr&&writes.length===1&&writes[0].explicitWriteDone&&writes[0].end<=b.takenAt&&!writes[0].open){
-        const prevReview=earlier.some(a=>a.role===b.role&&a.pr===b.pr&&a.takenAt>=writes[0].end);
-        if(!prevReview)add(writes[0],b,'publish_to_review');
+        const prevReview=reviewSeen.get(key(b.role,b.pr));
+        if(prevReview===undefined||prevReview<writes[0].end)add(writes[0],b,'publish_to_review');
       }
+      reviewSeen.set(key(b.role,b.pr),Math.max(reviewSeen.get(key(b.role,b.pr))??0,b.takenAt));
     }
   }
-  const runs=completed.map(r=>({id:r.id,key:r.id,role:r.role,pipeline:r.pipeline,takenAt:r.takenAt,end:r.end,result:r.result,
-    ...(r.bench!==undefined?{bench:r.bench}:{}),...(r.runningAt!==undefined?{runningAt:r.runningAt}:{}),
+  const runs=completed.map(r=>({id:r.id,key:r.id,role:r.role,pipeline:r.pipeline,takenAt:Math.max(start,r.takenAt),end:r.end,result:r.result,
+    ...(r.bench!==undefined?{bench:r.bench}:{}),...(r.runningAt!==undefined?{runningAt:Math.max(start,r.runningAt)}:{}),
     ...(r.relatedPipelines?{relatedPipelines:r.relatedPipelines}:{}),...(r.open?{open:true}:{})}));
   const result={start,end,observedThrough,runs,edges,observations:[],pipelines:[...pipelines.values()],unknown:compact};
   validate(result);
@@ -172,7 +192,7 @@ const allowed=(o,keys)=>o && typeof o==='object' && !Array.isArray(o) && Object.
 export function validate(d) {
   const ok=(v)=>{if(!v)throw Error('Rejected public timeline schema');};
   ok(allowed(d,['start','end','observedThrough','runs','edges','observations','pipelines','unknown']));
-  ok(time(d.start)&&time(d.end)&&d.end>=d.start&&d.end-d.start<=DAY);
+  ok(time(d.start)&&time(d.end)&&d.end>=d.start&&d.end-d.start<=WEEK);
   ok(d.observedThrough===null||(time(d.observedThrough)&&d.observedThrough<=d.end));
   for(const k of ['runs','edges','observations','pipelines','unknown'])ok(Array.isArray(d[k]));
   ok(d.observations.length===0); // No backlog counts are inferred from unrelated state fields.
@@ -185,7 +205,7 @@ export function validate(d) {
   for(const r of d.runs){
     ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open','relatedPipelines']));
     ok(publicAlias(r.id,'E')&&r.key===r.id&&!ids.has(r.id)&&ROLES.has(r.role)&&ps.has(r.pipeline)&&RESULTS.has(r.result));
-    ok(time(r.takenAt)&&time(r.end)&&r.takenAt<=r.end&&r.end<=d.end);
+    ok(time(r.takenAt)&&time(r.end)&&r.takenAt>=d.start&&r.takenAt<=r.end&&r.end<=d.end);
     ok(r.role==='gate'?r.bench===undefined:benchId(r.bench));
     ok(r.relatedPipelines===undefined||r.role==='gate'&&Array.isArray(r.relatedPipelines)&&r.relatedPipelines.length>0&&new Set(r.relatedPipelines).size===r.relatedPipelines.length&&r.relatedPipelines.every(p=>p!==r.pipeline&&ps.has(p)));
     ok(r.runningAt===undefined||(time(r.runningAt)&&r.runningAt>=r.takenAt&&r.runningAt<=r.end));
@@ -203,13 +223,19 @@ function git(root,args,options={}) {
 }
 export function journal(root,now){
   // Non-shallow clone already used by the Numbers workflow. Include a seed state before the window.
-  const rows=git(root,['log','--first-parent','--reverse','--format=%H%x09%ct%x09%s','refs/remotes/origin/agent-loop'],{encoding:'utf8'}).trim().split('\n').filter(Boolean).map(line=>{
+  const cutoff=Math.max(0,now-WEEK);
+  const ref='refs/remotes/origin/agent-loop';
+  const format='--format=%H%x09%ct%x09%s';
+  const parse=text=>text.trim().split('\n').filter(Boolean).map(line=>{
     const m=/^([a-f0-9]{40})\t(\d+)\t(.*)$/.exec(line);
     if(!m)throw Error('Unexpected journal log format');
     return {sha:m[1],at:Number(m[2])*1000,subject:m[3]};
   });
-  const first=rows.findIndex(row=>row.at>=now-DAY);
-  const recent=first<0?rows.slice(-1):rows.slice(Math.max(0,first-1));
+  // Restrict output to the week and one pre-window anchor; since-as-filter
+  // traverses first-parent history without losing newer commits to clock skew.
+  const seed=cutoff>0?parse(git(root,['log','--first-parent','-1',format,'--until=@'+Math.floor((cutoff-1)/1000),ref],{encoding:'utf8'})):[];
+  const rows=parse(git(root,['log','--first-parent','--reverse',format,'--since-as-filter=@'+Math.floor(cutoff/1000),ref],{encoding:'utf8'}));
+  const recent=[...seed,...rows.filter(row=>row.sha!==seed[0]?.sha)];
   const snapshots=[];
   // Batch Git objects, parse byte lengths (not character lengths); never log contents.
   for(let i=0;i<recent.length;i+=100){
