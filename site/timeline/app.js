@@ -29,9 +29,8 @@ const fmt=ms=>typeof start==='number'&&typeof end==='number'&&end-start>DAY?fmtD
 const short=ms=>fmtClock(ms).slice(0,5);
 const dur=ms=>{let sec=Math.max(0,Math.round(ms/1000)),m=Math.floor(sec/60),s=sec%60,h=Math.floor(m/60);return h?h+' h '+String(m%60).padStart(2,'0')+' min':m?m+' min '+String(s).padStart(2,'0')+' s':s+' s'};
 let D,start,end,cursor=null,selected=null,selectedEdge=null,pipeline=null,pinned=true,timeZoom=1,layout=null,drag=null,pinchGesture=null,touchTrack=null,suppressClickUntil=0;
-const LIVE_URL='../timeline.json';
 const HOUR=3600000,DAY=24*HOUR,WEEK=7*DAY,MAX_CHART_WIDTH=32768;
-let followLatest=true,refreshStatus='snapshot',refreshBusy=false,pendingData=null,refreshTimer=null,lastScrollAt=0,inspection=null;
+let followLatest=true,refreshStatus='snapshot',refreshBusy=false,pendingData=null,pendingFeedSource=null,activeFeedSource='hourly',fastAvailable=false,refreshTimer=null,lastScrollAt=0,inspection=null;
 
 const clip=(a,b)=>Math.max(0,Math.min(end,b)-Math.max(start,a));
 const slot=r=>r.role==='gate'?7:r.role==='francois'?0:r.bench;
@@ -344,16 +343,16 @@ function validateFeed(d){
   o.waiting!==undefined&&!validCount(o.waiting)||o.ready!==undefined&&!validCount(o.ready))fail();
  for(const u of d.unknown)if(!validKeys(u,['bench','start','end'])||!Number.isInteger(u.bench)||u.bench<1||u.bench>7||
   !isTime(u.start)||!isTime(u.end)||u.start<d.start||u.end>d.end||u.start>=u.end)fail();
- const prepared=prepareData(d);
+ const prepared=prepareData(d,false);
  // Coverage must explicitly mark the complete unobserved suffix. Reject
  // data that could otherwise show nonexistent post-cutoff activity as empty.
  const cutoff=Math.max(d.start,d.observedThrough??d.start);
  for(let i=1;i<=7;i++){const gap=prepared.unknownByBench[i].find(u=>u.start<=cutoff&&u.end>=d.end);if(cutoff<d.end&&!gap)fail()}
  return prepared
 }
-function prepareData(d){
+function prepareData(d,withInsights=true){
  const unknownByBench=Array.from({length:8},()=>[]);
- for(const u of withoutExplained(d.unknown||[]))unknownByBench[u.bench].push({start:u.start,end:u.end});
+ for(const u of (withInsights?withoutExplained(d.unknown||[],d.observedThrough):d.unknown||[]))unknownByBench[u.bench].push({start:u.start,end:u.end});
  for(let i=1;i<=7;i++){
   const merged=[];for(const u of unknownByBench[i].sort((a,b)=>a.start-b.start)){const last=merged.at(-1);if(last&&u.start<=last.end)last.end=Math.max(last.end,u.end);else merged.push(u)}unknownByBench[i]=merged
  }
@@ -369,15 +368,17 @@ function showFreshness(){
  if(!D)return;
  const observed='observedThrough' in D?D.observedThrough:D.end;
  const age=n=>dur(Math.max(0,Date.now()-n));
- const source=refreshStatus==='offline'?T('Feed unavailable · retaining last valid data','Flux indisponible · dernières données valides conservées'):
-   refreshStatus==='snapshot'?T('Bundled historical snapshot','Snapshot historique embarqué'):
+ const source=refreshStatus==='offline'?T('Both feeds unavailable · retaining last valid data','Flux indisponibles · dernières données valides conservées'):
+   refreshStatus==='snapshot'?T('Loading timeline','Chargement de la frise'):
    refreshStatus==='pending'?T('New data ready · waiting for interaction to finish','Nouvelles données prêtes · en attente de la fin de l’interaction'):
-   T('Automatic feed · checked every minute','Flux automatique · vérifié chaque minute');
+   activeFeedSource==='fast'?(!fastAvailable?T('Fast feed unavailable · retaining latest fast snapshot','Flux rapide indisponible · dernier snapshot rapide conservé'):T('Fast timeline · targets 10-minute generation, checked every minute','Frise rapide · génération visée toutes les 10 min, vérification chaque minute')):
+   T('Hourly Pages fallback · checked every minute','Secours Pages horaire · vérifié chaque minute');
  const status=source+' · '+T('Generation: ','Génération : ')+fmtDate(D.end)+T(' ('+age(D.end)+' ago)',' (il y a '+age(D.end)+')');
  const obs=observed===null?T('No verified journal observation','Aucune observation vérifiée du journal'):
    T('Last verified journal observation: ','Dernière observation vérifiée du journal : ')+fmtDate(observed)+' · '+age(observed)+T(' ago',' auparavant')+(Date.now()-observed>10*60000?T(' · coverage may be stale',' · couverture potentiellement ancienne'):'');
  $('feedStatus').textContent=status;$('observationStatus').textContent=obs;
- $('feedStatus').classList.toggle('stale',refreshStatus==='offline'||Date.now()-D.end>75*60000)
+ const details=Date.parse(INSIGHTS.generatedAt);$('insightStatus').textContent=Number.isFinite(details)?T('Detailed causes and approval waits: hourly snapshot generated ','Causes détaillées et attentes d’accord : snapshot horaire généré ')+fmtDate(details)+T(' · newer runs may not have details yet.',' · les activités plus récentes peuvent ne pas encore avoir de détails.'):T('Detailed causes are unavailable.','Causes détaillées indisponibles.');
+ $('feedStatus').classList.toggle('stale',refreshStatus==='offline'||Date.now()-D.end>(activeFeedSource==='fast'?25:75)*60000)
 }
 function pipelineIdentity(d,alias){return d.pipelines.find(p=>p.alias===alias)}
 function mapPipeline(old,alias,next){
@@ -400,14 +401,14 @@ function schedulePending(){
 function applyPending(){
  if(!pendingData||!D)return false;
  if(!canApplyPending()){if(!$('ticketDialog').open&&document.visibilityState!=='hidden')schedulePending();return false}
- const next=pendingData;pendingData=null;
- if(next.end<=D.end)return false;
+ const next=pendingData,source=pendingFeedSource;pendingData=null;pendingFeedSource=null;
+ if(next.end<=D.end||compareTimeline(next,D)<0)return false;
  const old=D,oldStart=start,oldEnd=end,oldCursor=cursor,oldZoom=timeZoom,oldInspection=inspection;
  const oldPipeline=pipeline,oldRun=selected?mapRun(old,selected.key,next):null,oldState=selected?.state;
  const edgeFrom=selectedEdge?mapRun(old,selectedEdge.from,next):null,edgeTo=selectedEdge?mapRun(old,selectedEdge.to,next):null,edgeKind=selectedEdge?.kind;
  const scroll=sc.scrollLeft;
  const follow=followLatest&&Math.abs(oldEnd-old.end)<1000&&oldZoom===1&&!oldInspection&&!oldPipeline&&!selectedEdge;
- D=next;pipeline=mapPipeline(old,oldPipeline,next);selected=null;selectedEdge=null;inspection=null;
+ D=next;activeFeedSource=source||activeFeedSource;pipeline=mapPipeline(old,oldPipeline,next);selected=null;selectedEdge=null;inspection=null;
  if(follow){start=Math.max(next.start,next.end-HOUR);end=next.end;cursor=end;timeZoom=1}
  else{const span=Math.min(oldEnd-oldStart,next.end-next.start);start=clamp(oldStart,next.start,next.end-span);end=clamp(oldEnd,start+Math.min(60000,span),next.end);if(end-start<Math.min(span,60000))end=Math.min(next.end,start+span);if(oldEnd<=next.start)end=Math.min(next.end,start+span);cursor=clamp(oldCursor??end,start,end);timeZoom=oldZoom}
  populatePipelines();showProvenance();refreshStatus='live';
@@ -430,10 +431,9 @@ async function refreshLive(){
  refreshBusy=true;let timeout,controller;
  try{
   if(typeof AbortController==='function'){controller=new AbortController();timeout=setTimeout(()=>controller.abort(),15000)}
-  const [r]=await Promise.all([fetch(LIVE_URL,{cache:'no-store',credentials:'omit',signal:controller?.signal}),loadInsights()]);
-  if(!r.ok)throw Error('HTTP '+r.status);
-  const next=validateFeed(await r.json());
-  if(!D||next.end>D.end&&(pendingData===null||next.end>pendingData.end)){pendingData=next;refreshStatus='pending';applyPending()}
+  const [feed]=await Promise.all([loadTimelineProjection(validateFeed,controller?.signal),loadInsights(controller?.signal)]);
+  fastAvailable=feed.fastAvailable;const next=prepareData(feed.data);
+  if(!D||next.end>D.end&&compareTimeline(next,D)>=0&&(pendingData===null||next.end>pendingData.end&&compareTimeline(next,pendingData)>=0)){pendingData=next;pendingFeedSource=feed.source;refreshStatus='pending';applyPending()}
   else if(!pendingData&&D&&'observedThrough' in D)refreshStatus='live';
  }catch(e){if(!pendingData)refreshStatus='offline'}
  finally{if(timeout)clearTimeout(timeout);refreshBusy=false;showFreshness()}
@@ -470,5 +470,14 @@ function switchLanguage(next){
  const button=$('pinLabels');button.textContent=pinned?T('Benches pinned','Postes épinglés'):T('Pin benches','Épingler les postes');button.setAttribute('aria-label',pinned?T('Unpin benches','Désépingler les postes'):T('Pin benches','Épingler les postes'));
  showProvenance();if(pipeline)selectPipeline(pipeline);else defaultDetail();render();showFreshness()
 }
-// No bundled snapshot here: the hourly run writes both files next to each other.
-loadInsights().then(()=>fetch(LIVE_URL,{cache:'no-store'})).then(r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()}).then(data=>{validateFeed(data);refreshStatus='live';ready(data);startLivePolling()}).catch(e=>{document.body.textContent=T('Unable to load timeline: ','Impossible de charger la trace : ')+e.message});
+// The fast projection and the historical hourly Pages file are independent.
+async function bootTimeline(){
+ let timer,controller;
+ try{
+  if(typeof AbortController==='function'){controller=new AbortController();timer=setTimeout(()=>controller.abort(),15000)}
+  const [feed]=await Promise.all([loadTimelineProjection(validateFeed,controller?.signal),loadInsights(controller?.signal)]);
+  activeFeedSource=feed.source;fastAvailable=feed.fastAvailable;refreshStatus='live';ready(feed.data);startLivePolling()
+ }catch(e){document.body.textContent=T('Unable to load timeline: ','Impossible de charger la trace : ')+e.message}
+ finally{if(timer)clearTimeout(timer)}
+}
+bootTimeline();

@@ -12,12 +12,14 @@ const insightOf=r=>INSIGHTS.runs[r.key]||{};
 const share=(v,all)=>all?Math.round(100*v/all)+' %':'—';
 
 /** Reads insights.json. A failure keeps the last ones: the timeline does not depend on them. */
-async function loadInsights(){
- try{const r=await fetch('insights.json',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(next.version!==1)throw Error('version');INSIGHTS=next}catch(e){console.warn('insights.json: '+e.message)}
+async function loadInsights(signal){
+ try{const r=await fetch('insights.json',{cache:'no-store',credentials:'omit',signal});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(next.version!==1)throw Error('version');INSIGHTS=next}catch(e){console.warn('insights.json: '+e.message)}
 }
 /** The feed calls a gap of 10 minutes unknown. A bench that was free before and after such a gap did not work: its cause is known. */
-function withoutExplained(unknown){
- const known=INSIGHTS.empty.filter(e=>!['unknown','silent','stopped'].includes(e.cause));
+function withoutExplained(unknown,observedThrough){
+ // Hourly explanations are not evidence beyond the newer projection's observed cutoff.
+ const cutoff=Math.min(INSIGHTS.to??0,observedThrough??0);
+ const known=INSIGHTS.empty.filter(e=>!['unknown','silent','stopped'].includes(e.cause)&&e.from<cutoff).map(e=>({...e,to:Math.min(e.to,cutoff)})).sort((a,b)=>a.from-b.from);
  return unknown.flatMap(u=>{
   const out=[];let from=u.start;
   for(const e of known){if(e.bench!==u.bench||e.to<=from||e.from>=u.end)continue;if(e.from>from)out.push({...u,start:from,end:e.from});from=Math.max(from,e.to)}
