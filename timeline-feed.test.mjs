@@ -36,3 +36,82 @@ await assert.rejects(run(null,null),/No valid timeline endpoint/);
 const abort=new AbortController();setTimeout(()=>abort.abort(),10);
 assert.equal((await run('abort',older,abort.signal)).source,'hourly');
 console.log('Fast/hourly feed fixtures passed (newest observation, strict schema, CORS URL, fallback, abort, no stale downgrade).');
+
+
+// Exercise the real timeline entry script with a small deterministic DOM
+// adapter. No network or browser dependency is needed for the feed workflow.
+const page=readFileSync('site/timeline/index.html','utf8');
+class Element {
+  constructor(tag='div'){this.tag=tag;this.children=[];this.style={};this.attributes={};this.textContent='';this.value='';this.checked=false;this.open=false;this.events=new Map();const classes=new Set();this.classList={toggle:(k,on)=>on?classes.add(k):classes.delete(k),contains:k=>classes.has(k),add:k=>classes.add(k),remove:k=>classes.delete(k)}}
+  append(...children){for(const node of children){if(typeof node==='string'){this.textContent+=node;continue}node.parent=this;this.children.push(node)}}
+  replaceChildren(...children){this.children=[];this.append(...children)}
+  setAttribute(k,v){this.attributes[k]=String(v)}
+  removeAttribute(k){delete this.attributes[k]}
+  toggleAttribute(k,on){if(on)this.setAttribute(k,'');else this.removeAttribute(k)}
+  addEventListener(k,f){this.events.set(k,f)}
+  get firstChild(){return this.children[0]}
+  get nextElementSibling(){return this.parent?.children[this.parent.children.indexOf(this)+1]}
+  before(node){if(node.parent)node.parent.children.splice(node.parent.children.indexOf(node),1);this.parent.children.splice(this.parent.children.indexOf(this),0,node);node.parent=this.parent}
+}
+const ids=Object.fromEntries([...page.matchAll(/\bid="([^"]+)"/g)].map(([,id])=>[id,new Element()]));
+assert.ok(ids.rangePresets&&ids.periodRange&&ids.traceShell);
+const card=new Element();card.append(ids.rangePresets,ids.periodRange,ids.traceShell);
+ids.gate.checked=ids.dep.checked=true;
+const sc=ids.traceScroll;sc.clientWidth=320;
+let scrollLeft=0;
+Object.defineProperties(sc,{
+  scrollWidth:{get:()=>Math.max(sc.clientWidth,Math.round(parseFloat(ids.timeline.style.width)||0))},
+  scrollLeft:{get:()=>scrollLeft,set:n=>{scrollLeft=Math.max(0,Math.min(n,sc.scrollWidth-sc.clientWidth))}},
+});
+let mobile=true;
+const ui={console,document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),visibilityState:'visible'},window:{addEventListener(){},matchMedia:()=>({matches:mobile})}};
+runInNewContext(readFileSync('site/timeline/feed.js','utf8'),ui);
+runInNewContext(readFileSync('site/timeline/insights.js','utf8'),ui);
+// Skip only the automatic fetch; ready() exercises the same UI entry point.
+const app=readFileSync('site/timeline/app.js','utf8').replace(/\nbootTimeline\(\);\s*$/,'');
+runInNewContext(app,ui);
+const H=3600000, origin=now-8*H;
+ui.fixture={
+  start:origin,end:now,observedThrough:now,edges:[],observations:[],
+  pipelines:[{alias:'P01',ticket:'T-0001'}],
+  runs:[1,2].map(bench=>({id:'E0'+bench,key:'E0'+bench,bench,role:'write',pipeline:'P01',takenAt:origin+2*H,runningAt:origin+2*H,end:origin+3*H,result:'done'})),
+  unknown:[{bench:1,start:origin+2.5*H,end:origin+2.75*H}],
+};
+const read=code=>runInNewContext(code,ui);
+read('ready(fixture)');
+assert.equal(ids.rangePresets.nextElementSibling,ids.traceShell,'mobile range controls are immediately above graph');
+ids.h6.onclick();
+assert.equal(read('end-start'),6*H);
+assert.equal(read('timeZoom'),1);
+assert.equal(sc.scrollWidth,sc.clientWidth,'6h fits in mobile scrollport');
+assert.equal(sc.scrollLeft,0);
+const firstLabel=()=>read('visibleLabels.find(([i])=>i===1)[1].textContent');
+assert.equal(firstLabel(),'12.5 % active','fit displays the whole selected period');
+const summary=ids.activeTotal.textContent;
+read('zoomTo(12*(layout.viewport-layout.L)/layout.P,layout.L)');
+assert.equal(firstLabel(),'100.0 % active','fully green visible half-hour is 100%, even though the six-hour period is not');
+assert.equal(ids.activeTotal.textContent,summary,'selected-period summary remains stable when zoomed');
+const updatedNode=read('visibleLabels.find(([i])=>i===1)[1]');
+assert.equal(read('visibleLabels.filter(([i])=>i===1).every(([,n])=>n.textContent==="100.0 % active")'),true,'both pinned and inline labels match');
+read('sc.scrollLeft=timeX(start+30*60000)-layout.L;updateScrollControl()');
+assert.equal(firstLabel(),'50.0 % active','panning includes explicit unknown coverage rather than counting it as active');
+assert.equal(read('visibleLabels.find(([i])=>i===1)[1]'),updatedNode,'scroll updates do not rebuild SVG');
+read('sc.scrollLeft=timeX(start+2*HOUR)-layout.L;updateScrollControl()');
+assert.equal(firstLabel(),'0.0 % active','a wholly empty viewport is 0%');
+read('togglePin()');
+assert.equal(firstLabel(),'0.0 % active','unpin also updates the visible window');
+read('togglePin()');
+ids.h6.onclick();
+assert.equal(sc.scrollLeft,0);assert.equal(read('timeZoom'),1);assert.equal(read('end-start'),6*H);
+assert.equal(sc.scrollWidth,sc.clientWidth);
+read('pinchGesture={frame:null};range(D.end-6*HOUR,D.end,true)');
+assert.equal(read('pinchGesture'),null,'a preset cancels stale pinch preview');
+ui.later={...ui.fixture,end:now+600000,observedThrough:now+600000};
+read('pendingData=prepareData(later);pendingFeedSource="fast";applyPending()');
+assert.equal(read('end'),ui.later.end);
+assert.equal(read('end-start'),6*H,'latest six-hour selection retains its span when fresh data arrives');
+mobile=false;sc.clientWidth=1000;read('moveRangeControls();render()');
+assert.equal(ids.rangePresets.nextElementSibling,ids.periodRange,'desktop controls return to their original position');
+assert.equal(sc.scrollWidth,sc.clientWidth,'desktop fit remains intact');
+assert.equal(read('timeZoom'),1);
+console.log('Timeline UI fixtures passed (mobile/desktop fit, viewport labels, pan, unknown, pinned copies, range controls, latest 6h refresh).');

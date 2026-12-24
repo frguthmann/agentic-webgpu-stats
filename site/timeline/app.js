@@ -30,9 +30,9 @@ const short=ms=>fmtClock(ms).slice(0,5);
 const dur=ms=>{let sec=Math.max(0,Math.round(ms/1000)),m=Math.floor(sec/60),s=sec%60,h=Math.floor(m/60);return h?h+' h '+String(m%60).padStart(2,'0')+' min':m?m+' min '+String(s).padStart(2,'0')+' s':s+' s'};
 let D,start,end,cursor=null,selected=null,selectedEdge=null,pipeline=null,pinned=true,timeZoom=1,layout=null,drag=null,pinchGesture=null,touchTrack=null,suppressClickUntil=0;
 const HOUR=3600000,DAY=24*HOUR,WEEK=7*DAY,MAX_CHART_WIDTH=32768;
-let followLatest=true,refreshStatus='snapshot',refreshBusy=false,pendingData=null,pendingFeedSource=null,activeFeedSource='hourly',fastAvailable=false,refreshTimer=null,lastScrollAt=0,inspection=null;
+let followLatest=HOUR,refreshStatus='snapshot',refreshBusy=false,pendingData=null,pendingFeedSource=null,activeFeedSource='hourly',fastAvailable=false,refreshTimer=null,lastScrollAt=0,inspection=null;
 
-const clip=(a,b)=>Math.max(0,Math.min(end,b)-Math.max(start,a));
+const clip=(a,b,from=start,to=end)=>Math.max(0,Math.min(to,b)-Math.max(from,a));
 const slot=r=>r.role==='gate'?7:r.role==='francois'?0:r.bench;
 const pipelineInfo=r=>D.pipelinesByAlias?.get(r.pipeline)||D.pipelines.find(p=>p.alias===r.pipeline);
 const runName=r=>{let p=pipelineInfo(r);return p?([p.ticket,p.pr?'#'+p.pr:null].filter(Boolean).join(' · ')||r.pipeline):r.pipeline};
@@ -44,17 +44,26 @@ const node=(tag,attrs={},txt)=>{let n=document.createElementNS(NS,tag);svgGeomet
 const append=(tag,attrs,txt)=>{let n=node(tag,attrs,txt);svg.append(n);return n};
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const scrollMax=()=>Math.max(0,sc.scrollWidth-sc.clientWidth);
-function maxTimeZoom(viewport=Math.max(260,sc.clientWidth||810)){
- const L=viewport<650?92:136,R=viewport<650?14:24,base=Math.max(120,viewport-L-R);
+function chartWidth(viewport=sc.clientWidth||810){
+ const small=viewport<650,L=Math.min(small?92:136,Math.max(1,viewport-40)),R=small?14:24,base=Math.max(1,viewport-L-R);
+ return {viewport,small,L,R,base}
+}
+function maxTimeZoom(viewport=sc.clientWidth||810){
+ const {L,R,base}=chartWidth(viewport);
  return Math.max(1,Math.min(128,(MAX_CHART_WIDTH-L-R)/base))
 }
-function computeLayout(){let viewport=Math.max(260,sc.clientWidth||810),small=viewport<650,L=small?92:136,R=small?14:24,base=Math.max(120,viewport-L-R);timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?45:57,lanes=$('gate').checked?7:6,H=top+row*(lanes+1)+34;return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
+function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?45:57,lanes=$('gate').checked?7:6,H=top+row*(lanes+1)+34;return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
 function timeX(t){return layout.L+(t-start)/(end-start)*layout.P}
 function timeAtX(x){return clamp(start+(x-layout.L)/layout.P*(end-start),start,end)}
-function range(a,b,follow=false){followLatest=follow;const span=Math.min(D.end-D.start,Math.max(60000,b-a));a=clamp(a,D.start,D.end-span);start=a;end=a+span;timeZoom=1;sc.scrollLeft=0;render()}
+function resetView(){
+ // A preset/Fit is an explicit reset, including an interrupted pinch preview.
+ if(pinchGesture){if(pinchGesture.frame!==null&&typeof cancelAnimationFrame==='function')cancelAnimationFrame(pinchGesture.frame);pinchGesture=null;touchTrack=null}
+ timeZoom=1;sc.scrollLeft=0;render();sc.scrollLeft=0;updateScrollControl()
+}
+function range(a,b,follow=false){followLatest=follow?b-a:0;const span=Math.min(D.end-D.start,Math.max(60000,b-a));a=clamp(a,D.start,D.end-span);start=a;end=a+span;resetView()}
 function shiftPeriod(frac){const span=end-start;range(start+span*frac,end+span*frac)}
 function pan(frac){sc.scrollLeft=clamp(sc.scrollLeft+layout.viewport*frac,0,scrollMax());updateScrollControl()}
-function fit(){timeZoom=1;sc.scrollLeft=0;render();updateScrollControl()}
+function fit(){resetView()}
 function zoomTo(factor,localX){if(!layout)return;let x=localX??(layout.L+Math.max(1,layout.viewport-layout.L)/2);x=clamp(x,pinned?layout.L:0,layout.viewport);let at=timeAtX(sc.scrollLeft+x);let next=clamp(timeZoom*factor,1,maxTimeZoom());if(Math.abs(next-timeZoom)<1e-8)return;timeZoom=next;render();sc.scrollLeft=clamp(timeX(at)-x,0,scrollMax());updateScrollControl()}
 function sync(){let h=D.end-D.start;$('start').max=$('end').max=Math.ceil(h/1000);$('start').value=Math.round((start-D.start)/1000);$('end').value=Math.round((end-D.start)/1000);$('from').textContent=fmtDate(start);$('to').textContent=fmtDate(end);for(let [id,span] of [['h1',HOUR],['h6',6*HOUR],['h24',DAY],['all',WEEK]]){$(id).classList.toggle('selected',Math.abs(end-D.end)<1000&&Math.abs(start-Math.max(D.start,D.end-span))<1000)}$('fit').classList.toggle('selected',timeZoom===1);$('zout').disabled=timeZoom<=1;$('zin').disabled=timeZoom>=maxTimeZoom()-1e-8;$('pipeline').value=pipeline||'';$('clear').disabled=!pipeline&&!selectedEdge}
 function series(i){return D.runsByBench?.[i]||D.runs.filter(r=>slot(r)===i).sort((a,b)=>a.takenAt-b.takenAt)}
@@ -66,10 +75,10 @@ function intervalsMinus(a,b,i){
  if(x<b)out.push([x,b]);return out;
 }
 function partsFor(r){return (r.runningAt!==undefined?[[r.takenAt,r.runningAt,'w'],[r.runningAt,r.end,'a']]:[[r.takenAt,r.end,'w']]).flatMap(([a,b,k])=>intervalsMinus(a,b,slot(r)).map(([l,h])=>[l,h,k]))}
-function metrics(i){
- let a=0,w=0,u=0;for(let r of series(i)){for(let [l,h,k] of partsFor(r)){const n=clip(l,h);if(k==='a')a+=n;else w+=n}}
- for(let x of unknownFor(i))u+=clip(x.start,x.end);
- return {a,w,u,e:Math.max(0,end-start-a-w-u)}
+function metrics(i,from=start,to=end){
+ let a=0,w=0,u=0;for(let r of series(i)){if(r.end<=from||r.takenAt>=to)continue;for(let [l,h,k] of partsFor(r)){const n=clip(l,h,from,to);if(k==='a')a+=n;else w+=n}}
+ for(let x of unknownFor(i))u+=clip(x.start,x.end,from,to);
+ return {a,w,u,e:Math.max(0,to-from-a-w-u)}
 }
 function stateSummary(){
  let total={a:0,w:0,e:0,u:0};let rows=Array.from({length:6},(_,i)=>metrics(i+1));
@@ -83,11 +92,19 @@ function stateSummary(){
  }
  showInsights()
 }
-function drawLabel(host,i,y){let full=roles[i-1],m=metrics(i),label=node('text',{x:8,y:y+14,class:'tracklabel','aria-label':full},abbrev[i-1]);label.append(node('title',{},full));host.append(label,node('text',{x:8,y:y+31,class:'trackmetric'},dec((100*m.a/(end-start)).toFixed(1))+' % '+T('active','actif')))}
+// Lane labels describe the chart viewport, not the entire selected period.
+// Track both copies so scroll and pinch previews update in place (without rebuilding SVG).
+const visibleLabels=[];
+function visibleWindow(){return [timeAtX(sc.scrollLeft+(pinned?layout.L:0)),timeAtX(sc.scrollLeft+sc.clientWidth)]}
+function updateVisibleLabels(a,b){
+ const span=b-a,values=new Map();
+ for(const [i,label] of visibleLabels){if(!values.has(i))values.set(i,span>0?dec(clamp(100*metrics(i,a,b).a/span,0,100).toFixed(1))+' % '+T('active','actif'):'—');label.textContent=values.get(i)}
+}
+function drawLabel(host,i,y){let full=roles[i-1],label=node('text',{x:8,y:y+14,class:'tracklabel','aria-label':full},abbrev[i-1]),metric=node('text',{x:8,y:y+31,class:'trackmetric'});label.append(node('title',{},full));host.append(label,metric);visibleLabels.push([i,metric])}
 function render(){
   if(pinchGesture)return; // Preserve original TouchEvent target until fingers lift.
   svg.removeAttribute('preserveAspectRatio');
-  layout=computeLayout();sync();stateSummary();svg.replaceChildren();
+  layout=computeLayout();sync();stateSummary();svg.replaceChildren();visibleLabels.length=0;
   const {W,L,P,H,top,row,lanes}=layout,Y=i=>top+i*row+5,barH=Math.min(34,row-6);
   svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.style.width=W+'px';svg.style.height=H+'px';svg.style.aspectRatio='auto';
   append('title',{id:'graphTitle'},T('Timeline from ','Frise des postes de ')+fmt(start)+' – '+fmt(end));
@@ -296,7 +313,7 @@ function syncOverlay(){overlay.toggleAttribute('hidden',!pinned);if(layout){over
 function togglePin(){pinned=!pinned;const button=$('pinLabels');button.setAttribute('aria-pressed',String(pinned));button.setAttribute('aria-label',pinned?T('Unpin benches','Désépingler la colonne des postes'):T('Pin benches','Épingler la colonne des postes'));button.textContent=pinned?T('Benches pinned','Postes épinglés'):T('Pin benches','Épingler les postes');syncOverlay();updateScrollControl()}
 function updateScrollControl(){
  const slider=$('scrollPosition'),max=scrollMax();slider.max=Math.round(max);slider.value=Math.round(sc.scrollLeft);$('scrollControl').classList.toggle('visible',max>1);$('scrollPercent').textContent=(max?Math.round(100*sc.scrollLeft/max):0)+' %';
- if(!layout)return;const a=timeAtX(sc.scrollLeft+(pinned?layout.L:0)),b=timeAtX(sc.scrollLeft+layout.viewport),per100=(end-start)/layout.P*100;
+ if(!layout)return;const [a,b]=visibleWindow(),per100=(end-start)/layout.P*100;updateVisibleLabels(a,b);
  const unit=per100>=60000?dec((per100/60000).toFixed(1))+' min':dec((per100/1000).toFixed(per100<10000?1:0))+' s';
  $('zoomReadout').textContent='×'+dec(timeZoom.toFixed(timeZoom===Math.round(timeZoom)?0:1))+' · '+unit+'/100 px · '+T('Visible: ','Visible : ')+fmt(a)+'–'+fmt(b)+' ('+dur(b-a)+') · '+T('Selected period: ','Période choisie : ')+dur(end-start);
  $('panBack').disabled=sc.scrollLeft<1;$('panForward').disabled=sc.scrollLeft>=max-1;syncOverlay()
@@ -409,7 +426,7 @@ function applyPending(){
  const scroll=sc.scrollLeft;
  const follow=followLatest&&Math.abs(oldEnd-old.end)<1000&&oldZoom===1&&!oldInspection&&!oldPipeline&&!selectedEdge;
  D=next;activeFeedSource=source||activeFeedSource;pipeline=mapPipeline(old,oldPipeline,next);selected=null;selectedEdge=null;inspection=null;
- if(follow){start=Math.max(next.start,next.end-HOUR);end=next.end;cursor=end;timeZoom=1}
+ if(follow){start=Math.max(next.start,next.end-followLatest);end=next.end;cursor=end;timeZoom=1}
  else{const span=Math.min(oldEnd-oldStart,next.end-next.start);start=clamp(oldStart,next.start,next.end-span);end=clamp(oldEnd,start+Math.min(60000,span),next.end);if(end-start<Math.min(span,60000))end=Math.min(next.end,start+span);if(oldEnd<=next.start)end=Math.min(next.end,start+span);cursor=clamp(oldCursor??end,start,end);timeZoom=oldZoom}
  populatePipelines();showProvenance();refreshStatus='live';
  const edge=edgeFrom&&edgeTo?D.edges.find(e=>e.from===edgeFrom.key&&e.to===edgeTo.key&&e.kind===edgeKind):null;
@@ -443,10 +460,14 @@ function startLivePolling(){
  const tick=()=>{if(document.visibilityState!=='hidden'){applyPending();refreshLive();showFreshness()}};
  document.addEventListener('visibilitychange',tick);tick();setInterval(tick,60000)
 }
+function moveRangeControls(){
+ const controls=$('rangePresets'),anchor=window.matchMedia('(max-width:750px)').matches?$('traceShell'):$('periodRange');
+ if(controls.nextElementSibling!==anchor)anchor.before(controls)
+}
 function ready(data){
  D=prepareData(data);start=Math.max(D.start,D.end-3600000);end=D.end;cursor=end;showObservation(cursor);
  populatePipelines();const sel=$('pipeline');sel.onchange=()=>selectPipeline(sel.value);$('clear').onclick=()=>selectPipeline('');
- $('h1').onclick=()=>range(D.end-HOUR,D.end,true);$('h6').onclick=()=>range(D.end-6*HOUR,D.end);$('h24').onclick=()=>range(D.end-DAY,D.end);$('more').onclick=showAllTickets;$('all').onclick=()=>range(D.end-WEEK,D.end);$('back').onclick=()=>shiftPeriod(-.25);$('forward').onclick=()=>shiftPeriod(.25);
+ $('h1').onclick=()=>range(D.end-HOUR,D.end,true);$('h6').onclick=()=>range(D.end-6*HOUR,D.end,true);$('h24').onclick=()=>range(D.end-DAY,D.end,true);$('more').onclick=showAllTickets;$('all').onclick=()=>range(D.end-WEEK,D.end,true);$('back').onclick=()=>shiftPeriod(-.25);$('forward').onclick=()=>shiftPeriod(.25);
  $('fit').onclick=fit;$('zin').onclick=()=>zoomTo(1.6);$('zout').onclick=()=>zoomTo(1/1.6);$('panBack').onclick=()=>pan(-.6);$('panForward').onclick=()=>pan(.6);
  $('dep').onchange=$('gate').onchange=render;$('start').oninput=e=>range(Math.min(D.start+Number(e.target.value)*1000,end-60000),end);$('end').oninput=e=>range(start,Math.max(start+60000,Math.min(D.end,D.start+Number(e.target.value)*1000)));
  svg.addEventListener('wheel',ev=>{if(Math.abs(ev.deltaX)>Math.abs(ev.deltaY)||ev.shiftKey)return;ev.preventDefault();zoomTo(Math.exp(Math.sign(ev.deltaY)*-.18),ev.clientX-sc.getBoundingClientRect().left)},{passive:false});
@@ -458,7 +479,7 @@ function ready(data){
  $('pinLabels').onclick=togglePin;sc.addEventListener('click',ev=>{if(Date.now()<suppressClickUntil){ev.stopPropagation();return}if(!pinned||ev.detail===0)return;const x=ev.clientX-sc.getBoundingClientRect().left;if(x>=0&&x<layout.L){ev.stopPropagation()}},true);
  sc.addEventListener('touchstart',beginPinch,{capture:true,passive:false});sc.addEventListener('touchmove',movePinch,{capture:true,passive:false});window.addEventListener('touchend',finishPinch,{capture:true,passive:true});window.addEventListener('touchcancel',finishPinch,{capture:true,passive:true});sc.addEventListener('scroll',()=>{lastScrollAt=Date.now();if(touchTrack){touchTrack.moved=true;suppressClickUntil=Date.now()+350}updateScrollControl();schedulePending()},{passive:true});$('scrollPosition').oninput=e=>{sc.scrollLeft=Number(e.target.value);updateScrollControl()};
  $('closeDialog').onclick=()=>{const dialog=$('ticketDialog');if(dialog.close)dialog.close();else dialog.removeAttribute('open');applyPending()};$('ticketDialog').addEventListener('close',applyPending);
- const resize=()=>{if(layout&&Math.abs(sc.clientWidth-layout.viewport)>1){render()}else updateScrollControl()};window.addEventListener('resize',resize,{passive:true});if(typeof ResizeObserver==='function'){const observer=new ResizeObserver(resize);observer.observe(sc)}
+ moveRangeControls();const resize=()=>{moveRangeControls();if(layout&&Math.abs(sc.clientWidth-layout.viewport)>1){render()}else updateScrollControl()};window.addEventListener('resize',resize,{passive:true});if(typeof ResizeObserver==='function'){const observer=new ResizeObserver(resize);observer.observe(sc)}
  $('en').onclick=()=>switchLanguage('en');$('fr').onclick=()=>switchLanguage('fr');render();showFreshness()
 }
 function showProvenance(){ $('provenance').textContent=T('A minimal public projection of actual historical workflow events. ','Une projection publique minimale des événements historiques réels. ')+D.runs.length+' '+T('events','événements')+' · '+D.edges.length+' '+T('observed relationships','liens observés')+' · '+T('Available period: ','Plage disponible : ')+fmtDate(D.start)+'–'+fmtDate(D.end)+T(' (Paris time).',' (heure de Paris).') }
