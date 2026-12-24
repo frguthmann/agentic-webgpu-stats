@@ -80,3 +80,40 @@ try {
   assert.ok(!JSON.stringify(actual).includes('é漢字'));
 } finally {rmSync(dir,{recursive:true,force:true});}
 console.log('Git journal integration fixture passed.');
+
+// Real journal run shapes: write has ticket only; PR actors have branch only.
+const writer=(sec,bench=1)=>({...run('write',sec,bench),pr:undefined,head:undefined,tree:undefined,ticket:'T-0337'});
+const review=(role,sec,bench,pr=42)=>run(role,sec,bench,{pr,ticket:undefined,branch:'task/T-0337-private-slug'});
+const handoff=[
+  snap(0,'seed',{}),
+  snap(1,'take write-T-0337',{'write-T-0337':writer(1)}),
+  snap(2,'running write-T-0337',{'write-T-0337':{...writer(1),runningAt:t(2)}}),
+  snap(3,'write-T-0337 done',{}),
+  snap(4,'take review-private',{s:review('spec',4,4)}),
+  snap(5,'s pass',{}),
+  snap(6,'take rule-private',{r:review('rule',6,5)}),
+  snap(7,'r pass',{}),
+  snap(8,'take grouped gate',{g:run('gate',8,undefined,{branch:'task/T-0337-private-slug',members:[{pr:42,head:'private-head',tree:'private-tree'},{pr:43,head:'other-private-head',tree:'other-private-tree'}]})}),
+  snap(9,'g pass (2 PRs)',{}),
+  snap(10,'take merge',{m:review('merge',10,6)}),
+  snap(12,'machine',{}),
+];
+const h=project(handoff,t(13),13000);
+assert.equal(h.runs[0].pipeline,h.runs[1].pipeline);
+assert.equal(h.runs[0].pipeline,h.runs[2].pipeline);
+assert.equal(h.edges.filter(e=>e.kind==='publish_to_review').length,2);
+assert.equal(h.edges.filter(e=>e.kind==='review_to_gate').length,2);
+assert.equal(h.edges.filter(e=>e.kind==='passed_to_merge').length,1);
+assert.equal(h.runs.find(r=>r.role==='gate').relatedPipelines.length,1);
+assert.equal(h.runs.find(r=>r.role==='merge').runningAt,t(10));
+assert.equal(h.runs.find(r=>r.role==='merge').result,'ended');
+assert.ok(!JSON.stringify(h).includes('private'));
+assert.ok(!JSON.stringify(h).includes('branch'));
+const ambiguous=project([...handoff,snap(13,'take competing review',{x:review('rule',13,5,44)})],t(14),14000);
+assert.equal(ambiguous.edges.filter(e=>e.kind==='publish_to_review').length,0);
+assert.notEqual(ambiguous.runs[0].pipeline,ambiguous.runs[1].pipeline);
+assert.equal(ambiguous.runs[0].id,h.runs[0].id);
+const retry=project([...handoff,snap(13,'take write-T-0337',{'write-T-0337':writer(13)})],t(14),14000);
+assert.equal(retry.edges.filter(e=>e.kind==='publish_to_review').length,0);
+assert.throws(()=>validate({...h,runs:h.runs.map(r=>r.role==='gate'?{...r,relatedPipelines:['P1234567890abcdef']}:r)}));
+console.log('Real-shape publication handoff, ambiguity, grouped gate, and merge fixtures passed.');
