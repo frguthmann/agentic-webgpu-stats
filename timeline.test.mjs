@@ -169,3 +169,25 @@ const big=project(many,t(400_000));
 assert.equal(big.runs.length,20_000);
 assert.equal(big.edges.length,0);
 console.log('Seven-day boundary, Git seed and 20,000-run indexed projection passed in '+Math.round(performance.now()-started)+' ms.');
+
+// Third implementer and remote gate can coexist without a collision. Old
+// bench-7 gap semantics and gate event IDs are stable across the upgrade.
+const third=project([
+  snap(0,'seed',{}),
+  snap(1,'take gate',{g:run('gate',1,undefined,{runningAt:t(1)})}),
+  snap(2,'take write',{g:run('gate',1,undefined,{runningAt:t(1)}),w:run('write',2,7,{runningAt:t(2)})}),
+  snap(3,'machine',{g:run('gate',1,undefined,{runningAt:t(1)}),w:run('write',2,7,{runningAt:t(2)})}),
+],t(4),4000);
+const beforeThird=project([snap(0,'seed',{}),snap(1,'take gate',{g:run('gate',1,undefined,{runningAt:t(1)})}),snap(3,'machine',{g:run('gate',1,undefined,{runningAt:t(1)})})],t(4),4000);
+assert.equal(beforeThird.bench7Since,undefined);
+assert.equal(third.bench7Since,t(2));
+assert.equal(third.runs.find(r=>r.role==='gate').id,beforeThird.runs[0].id);
+assert.equal(third.runs.find(r=>r.role==='write').bench,7);
+assert.equal(third.runs.find(r=>r.role==='gate').bench,undefined);
+assert.deepEqual(third.unknown.filter(u=>u.bench===7),[{bench:7,start:t(0),end:t(2)},{bench:7,start:t(3),end:t(4)}]);
+assert.deepEqual(third.unknown.filter(u=>u.bench===8),[{bench:8,start:t(3),end:t(4)}]);
+assert.throws(()=>validate({...third,bench7Since:undefined}));
+assert.throws(()=>validate({...third,bench7Since:t(3)}));
+assert.throws(()=>validate({...third,runs:third.runs.map(r=>r.bench===7?{...r,role:'planner'}:r)}));
+assert.throws(()=>validate({...third,unknown:third.unknown.map(u=>u.bench===8?{...u,bench:9}:u)}));
+console.log('Legacy gate and simultaneous third implementer fixtures passed.');

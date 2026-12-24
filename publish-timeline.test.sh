@@ -14,7 +14,7 @@ import { writeFileSync } from 'node:fs';
 const now=1798000000000;
 const make=(name,end,at)=>writeFileSync(name,JSON.stringify(project([{at,state:{runs:{}},subject:''}],end)));
 make('first.json',now,now-1000);
-make('later.json',now+60000,now+59000);
+writeFileSync('later.json',JSON.stringify(project([{at:now+59000,state:{runs:{third:{role:'write',bench:7,takenAt:now+58000,ticket:'T-0001'}}},subject:''}],now+60000)));
 make('stale.json',now+120000,now-2000);
 JS
 bash publish-timeline.sh first.json

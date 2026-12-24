@@ -12,7 +12,8 @@ const KINDS = new Set(['review_to_gate','passed_to_merge','publish_to_review']);
 const ticketId = x => typeof x === 'string' && /^T-[0-9]{4}$/.test(x);
 const positive = x => Number.isSafeInteger(x) && x > 0;
 const time = x => Number.isSafeInteger(x) && x >= 0;
-const benchId = x => positive(x) && x <= 6;
+const expectedBench={planner:[3],write:[1,2,7],fix:[1,2,7],spec:[4],rule:[5],merge:[6]};
+const benchId=(role,x,limit=7)=>positive(x)&&x<=limit&&expectedBench[role]?.includes(x);
 const prHref = n => 'https://github.com/frguthmann/Agentic_WebGPU/pull/'+n;
 const alias = (prefix,...publicParts) => prefix+createHash('sha256').update(JSON.stringify(publicParts)).digest('hex').slice(0,16);
 const terminal = (subject,key) => {
@@ -26,7 +27,7 @@ const terminal = (subject,key) => {
 };
 function readRun(r, at) {
   if (!r || !ROLES.has(r.role) || !time(r.takenAt) || r.takenAt>at) return null;
-  if (r.role!=='gate' && !benchId(r.bench)) return null;
+  if (r.role!=='gate' && !benchId(r.role,r.bench)) return null;
   const runningAt = time(r.runningAt) && r.runningAt>=r.takenAt && r.runningAt<=at ? r.runningAt : r.role==='merge'?r.takenAt:undefined;
   const pr = positive(r.pr)?r.pr:undefined;
   const fromBranch=typeof r.branch==='string'?/^task\/(T-[0-9]{4})-/.exec(r.branch)?.[1]:undefined;
@@ -43,13 +44,15 @@ function readRun(r, at) {
 export function project(snapshots, now, duration=WEEK) {
   if (!time(now) || !positive(duration) || duration>WEEK) throw Error('Invalid timeline window');
   const start=Math.max(0,now-duration), end=now;
-  let previous=null, observedThrough=null, previousInvalid=false;
+  let previous=null, observedThrough=null, previousInvalid=false, bench7Since=null;
+  // Internally the remote gate is always lane 8. Keep its original alias
+  // salt (7) for stable historical event IDs; the role separates the IDs.
   const open=new Map(), completed=[], unknown=[];
   function missing(a,b,bench) {
     a=Math.max(start,a); b=Math.min(end,b);
     if (b<=a) return;
     if(bench) unknown.push({bench,start:a,end:b});
-    else for(let lane=1;lane<=7;lane++) unknown.push({bench:lane,start:a,end:b});
+    else for(let lane=1;lane<=8;lane++) unknown.push({bench:lane,start:a,end:b});
   }
   function finish(r, at, result, stillOpen=false) {
     const until=Math.max(r.takenAt,r.runningAt??0,at);
@@ -70,7 +73,8 @@ export function project(snapshots, now, duration=WEEK) {
       if(!ROLES.has(raw?.role)){invalid=true;continue;}
       const r=readRun(raw,at);
       if(!r){invalid=true;continue;}
-      const lane=r.bench??7;
+      const lane=r.bench??8;
+      if(r.bench===7)bench7Since=Math.min(bench7Since??Infinity,Math.max(start,r.takenAt));
       if(used.has(lane)) invalid=true;
       used.add(lane);
       const old=open.get(key);
@@ -98,8 +102,12 @@ export function project(snapshots, now, duration=WEEK) {
     for(const r of open.values()) finish(r,observedThrough,'in_progress',true);
   }
   // Compact overlaps on each lane. Unknown spans override work and idle in the UI.
+  if(bench7Since!==null)missing(start,bench7Since,7);
   const compact=[];
-  for(let bench=1;bench<=7;bench++) {
+  for(let bench=1;bench<=8;bench++) {
+    // The historical wire format used 7 exclusively for gate coverage.
+    // The explicit new field disambiguates it from a real implementer.
+    if(bench===7&&bench7Since===null)continue;
     for(const u of unknown.filter(x=>x.bench===bench).sort((a,b)=>a.start-b.start)) {
       const last=compact.at(-1);
       if(last?.bench===bench && last.end>=u.start) last.end=Math.max(last.end,u.end);
@@ -183,7 +191,9 @@ export function project(snapshots, now, duration=WEEK) {
   const runs=completed.map(r=>({id:r.id,key:r.id,role:r.role,pipeline:r.pipeline,takenAt:Math.max(start,r.takenAt),end:r.end,result:r.result,
     ...(r.bench!==undefined?{bench:r.bench}:{}),...(r.runningAt!==undefined?{runningAt:Math.max(start,r.runningAt)}:{}),
     ...(r.relatedPipelines?{relatedPipelines:r.relatedPipelines}:{}),...(r.open?{open:true}:{})}));
-  const result={start,end,observedThrough,runs,edges,observations:[],pipelines:[...pipelines.values()],unknown:compact};
+  const result={start,end,observedThrough,runs,edges,observations:[],pipelines:[...pipelines.values()],
+    ...(bench7Since!==null?{bench7Since}:{}),
+    unknown:bench7Since!==null?compact:compact.map(u=>u.bench===8?{...u,bench:7}:u)};
   validate(result);
   return result;
 }
@@ -191,8 +201,10 @@ const publicAlias = (s,prefix)=>typeof s==='string' && new RegExp('^'+prefix+'[a
 const allowed=(o,keys)=>o && typeof o==='object' && !Array.isArray(o) && Object.keys(o).every(k=>keys.includes(k));
 export function validate(d) {
   const ok=(v)=>{if(!v)throw Error('Rejected public timeline schema');};
-  ok(allowed(d,['start','end','observedThrough','runs','edges','observations','pipelines','unknown']));
+  ok(allowed(d,['start','end','observedThrough','runs','edges','observations','pipelines','unknown','bench7Since']));
   ok(time(d.start)&&time(d.end)&&d.end>=d.start&&d.end-d.start<=WEEK);
+  const extended=d.bench7Since!==undefined;
+  ok(!extended||(time(d.bench7Since)&&d.bench7Since>=d.start&&d.observedThrough!==null&&d.bench7Since<=d.observedThrough));
   ok(d.observedThrough===null||(time(d.observedThrough)&&d.observedThrough<=d.end));
   for(const k of ['runs','edges','observations','pipelines','unknown'])ok(Array.isArray(d[k]));
   ok(d.observations.length===0); // No backlog counts are inferred from unrelated state fields.
@@ -206,14 +218,19 @@ export function validate(d) {
     ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open','relatedPipelines']));
     ok(publicAlias(r.id,'E')&&r.key===r.id&&!ids.has(r.id)&&ROLES.has(r.role)&&ps.has(r.pipeline)&&RESULTS.has(r.result));
     ok(time(r.takenAt)&&time(r.end)&&r.takenAt>=d.start&&r.takenAt<=r.end&&r.end<=d.end);
-    ok(r.role==='gate'?r.bench===undefined:benchId(r.bench));
+    ok(r.role==='gate'?r.bench===undefined:benchId(r.role,r.bench,extended?7:6)&& (r.bench!==7||r.takenAt>=d.bench7Since));
     ok(r.relatedPipelines===undefined||r.role==='gate'&&Array.isArray(r.relatedPipelines)&&r.relatedPipelines.length>0&&new Set(r.relatedPipelines).size===r.relatedPipelines.length&&r.relatedPipelines.every(p=>p!==r.pipeline&&ps.has(p)));
     ok(r.runningAt===undefined||(time(r.runningAt)&&r.runningAt>=r.takenAt&&r.runningAt<=r.end));
     ok(r.open===undefined?r.result!=='in_progress':r.open===true&&r.result==='in_progress'&&r.end===d.observedThrough);
     ids.add(r.id);
   }
   for(const e of d.edges)ok(allowed(e,['from','to','kind'])&&ids.has(e.from)&&ids.has(e.to)&&KINDS.has(e.kind));
-  for(const u of d.unknown)ok(allowed(u,['bench','start','end'])&&positive(u.bench)&&u.bench<=7&&time(u.start)&&time(u.end)&&u.start>=d.start&&u.end<=d.end&&u.start<u.end);
+  for(const u of d.unknown)ok(allowed(u,['bench','start','end'])&&positive(u.bench)&&u.bench<=(extended?8:7)&&time(u.start)&&time(u.end)&&u.start>=d.start&&u.end<=d.end&&u.start<u.end);
+  if(extended){
+    if(d.bench7Since>d.start)ok(d.unknown.some(u=>u.bench===7&&u.start===d.start&&u.end>=d.bench7Since));
+    const cutoff=Math.max(d.start,d.observedThrough);
+    if(cutoff<d.end)for(let bench=1;bench<=8;bench++)ok(d.unknown.some(u=>u.bench===bench&&u.start<=cutoff&&u.end===d.end));
+  }
   return d;
 }
 function git(root,args,options={}) {

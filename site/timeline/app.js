@@ -5,8 +5,8 @@ let lang='en';
 const T=(en,fr)=>lang==='fr'?fr:en, dec=n=>String(n).replace('.',lang==='fr'?',':'.');
 let roles,abbrev,labels;
 function translatedLabels(){
- roles=lang==='fr'?['Implémenteur 1','Implémenteur 2','Planificateur','Revue de spécification','Revue des règles','Sauvegarde Git','Gate distant']:['Implementer 1','Implementer 2','Planner','Spec review','Rule review','Git merge','Remote gate'];
- abbrev=lang==='fr'?['Impl. 1','Impl. 2','Planif.','Rev. spéc.','Rev. règles','Git','Gate ext.']:['Impl. 1','Impl. 2','Planner','Spec','Rules','Git','Gate'];
+ roles=lang==='fr'?['Implémenteur 1','Implémenteur 2','Planificateur','Revue de spécification','Revue des règles','Sauvegarde Git','Implémenteur 3','Gate distant']:['Implementer 1','Implementer 2','Planner','Spec review','Rule review','Git merge','Implementer 3','Remote gate'];
+ abbrev=lang==='fr'?['Impl. 1','Impl. 2','Planif.','Rev. spéc.','Rev. règles','Git','Impl. 3','Gate ext.']:['Impl. 1','Impl. 2','Planner','Spec','Rules','Git','Impl. 3','Gate'];
  labels=lang==='fr'?{fix:'Correction',write:'Implémentation',planner:'Planification',spec:'Revue spéc.',rule:'Revue règles',merge:'Merge',gate:'Gate complet'}:{fix:'Fix',write:'Implementation',planner:'Planning',spec:'Spec review',rule:'Rule review',merge:'Merge',gate:'Full gate'};
 }
 translatedLabels();
@@ -33,7 +33,7 @@ const HOUR=3600000,DAY=24*HOUR,WEEK=7*DAY,MAX_CHART_WIDTH=32768;
 let followLatest=HOUR,refreshStatus='snapshot',refreshBusy=false,pendingData=null,pendingFeedSource=null,activeFeedSource='hourly',fastAvailable=false,refreshTimer=null,lastScrollAt=0,inspection=null;
 
 const clip=(a,b,from=start,to=end)=>Math.max(0,Math.min(to,b)-Math.max(from,a));
-const slot=r=>r.role==='gate'?7:r.role==='francois'?0:r.bench;
+const slot=r=>r.role==='gate'?8:r.role==='francois'?0:r.bench;
 const pipelineInfo=r=>D.pipelinesByAlias?.get(r.pipeline)||D.pipelines.find(p=>p.alias===r.pipeline);
 const runName=r=>{let p=pipelineInfo(r);return p?([p.ticket,p.pr?'#'+p.pr:null].filter(Boolean).join(' · ')||r.pipeline):r.pipeline};
 const pipelineKey=r=>r.pipeline;
@@ -52,7 +52,9 @@ function maxTimeZoom(viewport=sc.clientWidth||810){
  const {L,R,base}=chartWidth(viewport);
  return Math.max(1,Math.min(128,(MAX_CHART_WIDTH-L-R)/base))
 }
-function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?45:57,lanes=$('gate').checked?7:6,H=top+row*(lanes+1)+34;return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
+const realBenches=()=>D.bench7Since===undefined?[1,2,3,4,5,6]:[1,2,3,4,5,6,7];
+const shownBenches=()=>$('gate').checked?[...realBenches(),8]:realBenches();
+function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?45:57,lanes=shownBenches(),H=top+row*(lanes.length+1)+34;return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
 function timeX(t){return layout.L+(t-start)/(end-start)*layout.P}
 function timeAtX(x){return clamp(start+(x-layout.L)/layout.P*(end-start),start,end)}
 function resetView(){
@@ -81,13 +83,14 @@ function metrics(i,from=start,to=end){
  return {a,w,u,e:Math.max(0,to-from-a-w-u)}
 }
 function stateSummary(){
- let total={a:0,w:0,e:0,u:0};let rows=Array.from({length:6},(_,i)=>metrics(i+1));
+ let total={a:0,w:0,e:0,u:0};let benches=realBenches(),rows=benches.map(i=>metrics(i));
+ $('activeLabel').textContent=T('Total active ('+benches.length+' benches)','Activité totale ('+benches.length+' postes)');
  rows.forEach(x=>Object.keys(total).forEach(k=>total[k]+=x[k]));
  $('activeTotal').textContent=dur(total.a);$('waitTotal').textContent=dur(total.w);$('emptyTotal').textContent=dur(total.e);$('unknownTotal').textContent=dur(total.u);
- $('util').textContent=dec((100*total.a/(6*(end-start))).toFixed(1))+' %';
+ $('util').textContent=dec((100*total.a/(benches.length*(end-start))).toFixed(1))+' %';
  let tbody=$('metrics');tbody.replaceChildren();let ms=end-start;
- for(let [i,m] of ($('gate').checked?[...rows,metrics(7)]:rows).entries()){
-  let tr=document.createElement('tr');let cells=[roles[i],null,dur(m.a),dur(m.w),dur(m.e),dur(m.u),dec((100*m.a/ms).toFixed(1))+' %'];
+ for(let i of shownBenches()){let m=metrics(i);
+  let tr=document.createElement('tr');let cells=[roles[i-1],null,dur(m.a),dur(m.w),dur(m.e),dur(m.u),dec((100*m.a/ms).toFixed(1))+' %'];
   cells.forEach((v,j)=>{let td=document.createElement('td');if(j===1){const bar=document.createElement('div');bar.className='meter';for(let k of ['a','w','e','u']){let el=document.createElement('i');el.style.width=(100*m[k]/ms)+'%';el.style.background=COL[k];bar.append(el)}td.append(bar)}else td.textContent=v;tr.append(td)});tbody.append(tr)
  }
  showInsights()
@@ -105,7 +108,7 @@ function render(){
   if(pinchGesture)return; // Preserve original TouchEvent target until fingers lift.
   svg.removeAttribute('preserveAspectRatio');
   layout=computeLayout();sync();stateSummary();svg.replaceChildren();visibleLabels.length=0;
-  const {W,L,P,H,top,row,lanes}=layout,Y=i=>top+i*row+5,barH=Math.min(34,row-6);
+  const {W,L,P,H,top,row,lanes}=layout,Y=i=>top+(i===0?0:lanes.indexOf(i)+1)*row+5,barH=Math.min(34,row-6);
   svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.style.width=W+'px';svg.style.height=H+'px';svg.style.aspectRatio='auto';
   append('title',{id:'graphTitle'},T('Timeline from ','Frise des postes de ')+fmt(start)+' – '+fmt(end));
   let defs=append('defs'),marker=node('marker',{id:'head',markerWidth:6,markerHeight:6,refX:4,refY:3,orient:'auto',markerUnits:'strokeWidth'});marker.append(node('path',{d:'M0 0 L6 3 L0 6 Z',fill:'#8ad6f1'}));defs.append(marker);
@@ -114,10 +117,10 @@ function render(){
   const tickLabel=t=>longPeriod?formatter(step<DAY?'day-clock':'weekday',{day:'2-digit',month:'2-digit',...(step<DAY?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{weekday:'short'})}).format(t):step<60000?fmtClock(t):short(t);
   append('rect',{x:0,y:0,width:W,height:H,fill:'#111a24'});append('text',{x:8,y:25,class:'trackheader'},T('BENCHES','POSTES'));
   for(let t=Math.ceil(start/step)*step;t<=end;t+=step){let x=timeX(t);append('line',{x1:x,y1:36,x2:x,y2:H-20,stroke:'#354351','stroke-dasharray':'3 5'});append('text',{x,y:29,'text-anchor':x>W-50?'end':'middle',class:'axis'},tickLabel(t))}
-  for(let i=1;i<=lanes;i++){let y=Y(i);append('rect',{x:0,y:y-5,width:W,height:row,fill:i%2?'#192430':'#151f29','fill-opacity':.6});drawLabel(svg,i,y);let bg=append('rect',{x:L,y:y+1,width:P,height:barH,rx:4,fill:COL.e,class:'empty',tabindex:'0','aria-label':roles[i-1]+' · '+T('empty','vide')});bg.addEventListener('click',ev=>{if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();selectEmpty(i,pointTime(ev))})}
+  for(const i of lanes){let y=Y(i);append('rect',{x:0,y:y-5,width:W,height:row,fill:i%2?'#192430':'#151f29','fill-opacity':.6});drawLabel(svg,i,y);let bg=append('rect',{x:L,y:y+1,width:P,height:barH,rx:4,fill:COL.e,class:'empty',tabindex:'0','aria-label':roles[i-1]+' · '+T('empty','vide')});bg.addEventListener('click',ev=>{if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();selectEmpty(i,pointTime(ev))})}
   for(let t=Math.ceil(start/step)*step;t<=end;t+=step){let x=timeX(t);append('line',{x1:x,y1:top,x2:x,y2:H-30,stroke:'#9baabc','stroke-opacity':.16,'pointer-events':'none'})}
   drawInsights(Y,barH,lanes,W,row);
-  for(let i=1;i<=lanes;i++)for(let u of unknownFor(i)){
+  for(const i of lanes)for(let u of unknownFor(i)){
    const a=Math.max(start,u.start),b=Math.min(end,u.end);if(b<=a)continue;
    const hit=append('rect',{x:timeX(a),y:Y(i)+1,width:Math.max(1,timeX(b)-timeX(a)),height:barH,rx:2,fill:COL.u,class:'unknown',tabindex:'0',role:'button','aria-label':roles[i-1]+' · '+T('Unknown coverage','Couverture inconnue')+' '+fmt(a)+'–'+fmt(b)});
    hit.append(node('title',{},T('No journal coverage','Pas de couverture du journal')+' · '+dur(b-a)));
@@ -125,14 +128,14 @@ function render(){
    hit.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();selectUnknown(i,a)}});
   }
   const lookup=new Map(D.runs.map(r=>[r.key,r]));for(const w of INSIGHTS.waits)lookup.set(w.key,waitAsRun(w));
-  const visibleCount=D.runs.reduce((n,r)=>n+(r.end>start&&r.takenAt<end&&slot(r)<=lanes?1:0),0);
+  const visibleCount=D.runs.reduce((n,r)=>n+(r.end>start&&r.takenAt<end&&lanes.includes(slot(r))?1:0),0);
   // Very long periods have thousands of subpixel intervals: keep their
   // geometry exact but batch them by lane/state into a handful of SVG paths.
   // Highlighted pipelines retain individual accessible interactive blocks.
   const dense=visibleCount>300&&P/visibleCount<24,compactGroups=new Map();
   $('overviewStatus').textContent=dense?T('Dense overview: short blocks are compacted; select a pipeline or narrow the period to inspect individual dependencies.','Vue dense : les blocs courts sont regroupés ; sélectionne un pipeline ou réduis la période pour inspecter les dépendances individuelles.'):'';
   for(let r of D.runs){
-    let i=slot(r);if(!i||i>lanes)continue;
+    let i=slot(r);if(!lanes.includes(i))continue;
     let parts=partsFor(r);
     for(let [a,b,k] of parts){
       let l=Math.max(a,start),h=Math.min(b,end);if(h<=l)continue;
@@ -161,7 +164,7 @@ function render(){
   }
   if($('dep').checked){
     for(let e of allEdges()){
-      let a=lookup.get(e.from),b=lookup.get(e.to);if(!a||!b||!a.pipeline||slot(a)>lanes||slot(b)>lanes||a.end<start||b.takenAt>end)continue;
+      let a=lookup.get(e.from),b=lookup.get(e.to);if(!a||!b||!a.pipeline||!([0,...lanes].includes(slot(a)))||!([0,...lanes].includes(slot(b)))||a.end<start||b.takenAt>end)continue;
       if(dense&&(!pipeline||!pipelineMatches(a)&&!pipelineMatches(b)))continue;
       let x1=clamp(timeX(a.end),L,L+P),x2=clamp(timeX(b.takenAt),L,L+P),y1=Y(slot(a))+barH+1,y2=Y(slot(b))+3,mid=(x1+x2)/2;
       let d=Math.abs(y1-y2)<4?'M'+x1+' '+y1+' Q'+mid+' '+(y1+16)+' '+x2+' '+y2:'M'+x1+' '+y1+' C'+mid+' '+y1+' '+mid+' '+y2+' '+x2+' '+y2;
@@ -174,7 +177,7 @@ function render(){
   }
   if(cursor!==null&&cursor>=start&&cursor<=end){let x=timeX(cursor);append('line',{x1:x,y1:38,x2:x,y2:H-16,stroke:'#fff','stroke-width':1.4,'stroke-dasharray':'5 3','pointer-events':'none'});append('text',{x:clamp(x,L+45,W-50),y:H-7,'text-anchor':'middle',class:'axis'},fmt(cursor))}
   append('line',{x1:L,y1:36,x2:L,y2:H-24,stroke:'#708799','stroke-width':1});
-  overlay.setAttribute('viewBox','0 0 '+L+' '+H);overlay.replaceChildren();overlay.append(node('rect',{x:0,y:0,width:L,height:H,fill:'#111a24'}),node('text',{x:8,y:25,class:'trackheader'},T('BENCHES','POSTES')));drawHisLabel(overlay,Y(0),L,row);for(let i=1;i<=lanes;i++){let y=Y(i);overlay.append(node('rect',{x:0,y:y-5,width:L,height:row,fill:i%2?'#192430':'#151f29'}));drawLabel(overlay,i,y)}
+  overlay.setAttribute('viewBox','0 0 '+L+' '+H);overlay.replaceChildren();overlay.append(node('rect',{x:0,y:0,width:L,height:H,fill:'#111a24'}),node('text',{x:8,y:25,class:'trackheader'},T('BENCHES','POSTES')));drawHisLabel(overlay,Y(0),L,row);for(const i of lanes){let y=Y(i);overlay.append(node('rect',{x:0,y:y-5,width:L,height:row,fill:i%2?'#192430':'#151f29'}));drawLabel(overlay,i,y)}
   syncOverlay();updateScrollControl()
 }
 function pointTime(ev){let b=svg.getBoundingClientRect();return timeAtX((ev.clientX-b.left)*layout.W/b.width)}
@@ -331,9 +334,11 @@ const validPr=n=>Number.isSafeInteger(n)&&n>0;
 const prURL=n=>'https://github.com/frguthmann/Agentic_WebGPU/pull/'+n;
 function validateFeed(d){
  const fail=()=>{throw Error('Invalid timeline feed')};
- if(!validKeys(d,['start','end','observedThrough','runs','edges','observations','pipelines','unknown'])||
+ if(!validKeys(d,['start','end','observedThrough','runs','edges','observations','pipelines','unknown','bench7Since'])||
   !isTime(d.start)||!isTime(d.end)||d.end<=d.start||d.end-d.start>WEEK||d.observedThrough!==null&&(!isTime(d.observedThrough)||d.observedThrough>d.end)||
   d.end>Date.now()+5*60000||!['runs','edges','observations','pipelines','unknown'].every(k=>Array.isArray(d[k])&&d[k].length<=50000))fail();
+ const extended=d.bench7Since!==undefined;
+ if(extended&&(!isTime(d.bench7Since)||d.bench7Since<d.start||d.observedThrough===null||d.bench7Since>d.observedThrough))fail();
  const pids=new Set(),rids=new Set(),edgeIDs=new Set();
  for(const p of d.pipelines){
   if(!validKeys(p,['alias','pr','prUrl','ticket','ticketUrl'])||!aliasRE('P').test(p.alias)||pids.has(p.alias)||
@@ -342,10 +347,10 @@ function validateFeed(d){
   pids.add(p.alias)
  }
  for(const r of d.runs){
-  const expected={planner:[3],write:[1,2],fix:[1,2],spec:[4],rule:[5],merge:[6]};
+  const expected={planner:[3],write:extended?[1,2,7]:[1,2],fix:extended?[1,2,7]:[1,2],spec:[4],rule:[5],merge:[6]};
   if(!validKeys(r,['id','key','role','pipeline','takenAt','end','runningAt','result','bench','open','relatedPipelines'])||
     !aliasRE('E').test(r.key)||r.id!==r.key||rids.has(r.key)||!pids.has(r.pipeline)||!rolesAllowed.has(r.role)||
-    (r.role==='gate'?r.bench!==undefined:!expected[r.role]?.includes(r.bench))||
+    (r.role==='gate'?r.bench!==undefined:!expected[r.role]?.includes(r.bench)||(r.bench===7&&r.takenAt<d.bench7Since))||
     r.relatedPipelines!==undefined&&(!Array.isArray(r.relatedPipelines)||r.role!=='gate'||r.relatedPipelines.length===0||r.relatedPipelines.length>50||new Set(r.relatedPipelines).size!==r.relatedPipelines.length||r.relatedPipelines.some(a=>a===r.pipeline||!pids.has(a)))||
     !outcomes.has(r.result)||!isTime(r.takenAt)||!isTime(r.end)||r.takenAt>r.end||r.end<d.start||r.end>d.end||
     r.runningAt!==undefined&&(!isTime(r.runningAt)||r.runningAt<r.takenAt||r.runningAt>r.end)||
@@ -358,22 +363,24 @@ function validateFeed(d){
  }
  for(const o of d.observations)if(!validKeys(o,['at','waiting','ready'])||!isTime(o.at)||o.at>d.end||
   o.waiting!==undefined&&!validCount(o.waiting)||o.ready!==undefined&&!validCount(o.ready))fail();
- for(const u of d.unknown)if(!validKeys(u,['bench','start','end'])||!Number.isInteger(u.bench)||u.bench<1||u.bench>7||
+ for(const u of d.unknown)if(!validKeys(u,['bench','start','end'])||!Number.isInteger(u.bench)||u.bench<1||u.bench>(extended?8:7)||
   !isTime(u.start)||!isTime(u.end)||u.start<d.start||u.end>d.end||u.start>=u.end)fail();
  const prepared=prepareData(d,false);
  // Coverage must explicitly mark the complete unobserved suffix. Reject
  // data that could otherwise show nonexistent post-cutoff activity as empty.
  const cutoff=Math.max(d.start,d.observedThrough??d.start);
- for(let i=1;i<=7;i++){const gap=prepared.unknownByBench[i].find(u=>u.start<=cutoff&&u.end>=d.end);if(cutoff<d.end&&!gap)fail()}
+ for(const i of extended?[1,2,3,4,5,6,7,8]:[1,2,3,4,5,6,8]){const gap=prepared.unknownByBench[i].find(u=>u.start<=cutoff&&u.end>=d.end);if(cutoff<d.end&&!gap)fail()}
+ if(extended&&d.bench7Since>d.start&&!prepared.unknownByBench[7].some(u=>u.start<=d.start&&u.end>=d.bench7Since))fail();
  return prepared
 }
 function prepareData(d,withInsights=true){
- const unknownByBench=Array.from({length:8},()=>[]);
- for(const u of (withInsights?withoutExplained(d.unknown||[],d.observedThrough):d.unknown||[]))unknownByBench[u.bench].push({start:u.start,end:u.end});
- for(let i=1;i<=7;i++){
+ const unknownByBench=Array.from({length:9},()=>[]);
+ const unknown=(d.unknown||[]).map(u=>d.bench7Since===undefined&&u.bench===7?{...u,bench:8}:u);
+ for(const u of (withInsights?withoutExplained(unknown,d.observedThrough):unknown))unknownByBench[u.bench].push({start:u.start,end:u.end});
+ for(let i=1;i<=8;i++){
   const merged=[];for(const u of unknownByBench[i].sort((a,b)=>a.start-b.start)){const last=merged.at(-1);if(last&&u.start<=last.end)last.end=Math.max(last.end,u.end);else merged.push(u)}unknownByBench[i]=merged
  }
- const pipelinesByAlias=new Map(d.pipelines.map(p=>[p.alias,p])),runsByBench=Array.from({length:8},()=>[]);for(let r of d.runs)runsByBench[slot(r)].push(r);for(let i=1;i<=7;i++)runsByBench[i].sort((a,b)=>a.takenAt-b.takenAt);
+ const pipelinesByAlias=new Map(d.pipelines.map(p=>[p.alias,p])),runsByBench=Array.from({length:9},()=>[]);for(let r of d.runs)runsByBench[slot(r)].push(r);for(let i=1;i<=8;i++)runsByBench[i].sort((a,b)=>a.takenAt-b.takenAt);
  return {...d,unknownByBench,pipelinesByAlias,runsByBench,observations:[...d.observations].sort((a,b)=>a.at-b.at)}
 }
 function populatePipelines(){
@@ -436,7 +443,7 @@ function applyPending(){
   const phase=phases.find(([a,b])=>oldInspection?.at>=a&&oldInspection.at<b)||phases[0];
   if(phase)selectRun(oldRun,oldState,phase[0],phase[1]);else if(pipeline)selectPipeline(pipeline);else defaultDetail()
  }else if(pipeline)selectPipeline(pipeline);
- else if(oldInspection?.bench&&oldInspection.at>=start&&oldInspection.at<=end){
+ else if(oldInspection?.bench&&shownBenches().includes(oldInspection.bench)&&oldInspection.at>=start&&oldInspection.at<=end){
   const i=oldInspection.bench,t=oldInspection.at;
   if(unknownFor(i).some(u=>u.start<=t&&t<u.end))selectUnknown(i,t);
   else {const active=series(i).map(r=>[r,partsFor(r).find(([a,b])=>a<=t&&t<b)]).find(([,part])=>part);if(active)selectRun(active[0],active[1][2],active[1][0],active[1][1]);else selectEmpty(i,t)}
