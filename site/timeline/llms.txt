@@ -1,0 +1,31 @@
+# Crux Timeline
+
+> When each agent of the Agentic WebGPU loop worked during the last 48 hours, on which PR, and why a bench was empty. Rebuilt every hour from the loop's journal. Read-only.
+
+Read `summary.json` first (about 60 KB): it answers most questions. `data.json` (about 360 KB) holds every event.
+
+## summary.json
+Dates are ISO 8601 in UTC. Fields that end in `Min` are minutes.
+- `generatedAt`: when the data was read. Older than 3 hours means that the refresh is broken.
+- `periods.last6h`, `periods.last24h`, `periods.all`: totals for each bench.
+  - `activeMin`: work, from the reported start to the recorded end. `launchMin`: reserved, but the agent had not reported its start. `unknownMin`: a run was open while the loop was silent.
+  - `emptyMin`, `emptyByCauseMin`: no work, by cause (list below).
+  - `francoisMin`: time during which at least one PR waited for the owner, François.
+  - `failures`: failed and answered reviews and gates. `rules` counts each rule id that failed.
+- `openWaits`: what waits for François now. Act on this first.
+- `silences`: 45 minutes or more without any step of the loop. `wanted` is true when a known stop falls inside it; false means that the cause is unknown.
+- `tickets`: newest first. `totalMin` = `workMin` + `launchMin` + `francoisMin` + `silentMin` + `otherWaitMin`. `sentBack` counts attempts refused because something else held the files.
+
+## data.json
+Times are milliseconds since 1970, UTC.
+- `runs`: `role` (write, fix, planner, spec, rule, merge, gate), `bench` 1 to 7 (implementer 1, implementer 2, planner, spec review, rule review, merge, gate), `pipeline` (ticket, or #PR without one), `takenAt`, `runningAt`, `end`, `result` (passed, failed, done, blocked, merged, ended, lost, in_progress), `members` when a gate tests several PRs, `why` for a failure (`rules`, `unmet` criteria, or the `step` of the gate). An empty `rules` or `unmet: 0` means that the review could not be read.
+- `waits`: PRs that need François. `kind`: approval (protected file), check (visual check), stuck (failed 3 rounds; not counted as his wait). `answered`: his answer ended it.
+- `empty`: `bench`, `from`, `to`, `cause`, `by` (PRs or tickets that hold the files), `tickets` (ready tickets held).
+- `edges`: handoffs, by `key`. `pipelines`: the tickets, in milliseconds.
+- `causesKnown`: false when the loop's console could not be read. Then `waits` is empty and most causes are "unknown".
+
+## Causes of an empty bench
+francois: more than half of the ready tickets need files of a PR that waits for François. files: the ready tickets need files of other open work. limit: too many open PRs. stock: enough tickets are ready, so the planner rests. nothing: no work of this kind. turn: the loop has not looked again yet. stopped: a known stop, noted by hand. silent: the loop wrote nothing, cause unknown.
+
+## Limits
+A start can be reported late: real work can be longer than `activeMin` and the launch shorter. Reasons are ids and counts only; the text is in the private PR.

@@ -45,6 +45,12 @@ jobs:
       - if: steps.numbers.outcome == 'success'
         continue-on-error: true
         run: node roadmap.mjs engine site/loop.json site/roadmap.json
+      # The page keeps its last timeline when this fails, and says that it is old.
+      - if: steps.numbers.outcome == 'success'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.ENGINE_READ_TOKEN }}
+        run: node timeline.mjs engine site/timeline
       # GitHub mails the owner about each failed run: once a day is enough.
       - if: steps.numbers.outcome == 'failure'
         run: '[ "$(TZ=Europe/Paris date +%H)" != 08 ]'
