@@ -52,6 +52,14 @@ jobs:
         run: |
           node timeline.test.mjs
           node timeline.mjs engine site/timeline.json
+      # Why benches were empty and reviews failed: ids, times and fixed categories only, never a text.
+      - if: steps.numbers.outcome == 'success'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.ENGINE_READ_TOKEN }}
+        run: |
+          node insights.test.mjs
+          node insights.mjs engine site/timeline.json site/timeline
       # GitHub mails the owner about each failed run: once a day is enough.
       - if: steps.numbers.outcome == 'failure'
         run: '[ "$(TZ=Europe/Paris date +%H)" != 08 ]'
