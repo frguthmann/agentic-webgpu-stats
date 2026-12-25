@@ -14,6 +14,12 @@ on:
       - 'site/timeline/feed.js'
       - 'timeline.mjs'
       - 'timeline.test.mjs'
+      - 'insights.mjs'
+      - 'validate-insights.mjs'
+      - 'insights.test.mjs'
+      - 'site/timeline/insights.js'
+      - 'site/timeline/app.js'
+      - 'stopped.txt'
 
 permissions:
   contents: read
@@ -35,6 +41,7 @@ jobs:
       - name: Validate exporter, publisher and feed selection
         run: |
           node timeline.test.mjs
+          node insights.test.mjs
           node timeline-feed.test.mjs
           bash publish-timeline.test.sh
       # Read just the private journal branch, without checking out engine code,
@@ -47,12 +54,16 @@ jobs:
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $basic" \
             clone --quiet --single-branch --branch agent-loop --no-checkout --no-tags \
             https://github.com/frguthmann/agentic_webgpu "$RUNNER_TEMP/timeline-engine"
-      - name: Project and publish only validated JSON
-        run: |
-          node timeline.mjs "$RUNNER_TEMP/timeline-engine" "$RUNNER_TEMP/timeline.json"
-          bash publish-timeline.sh "$RUNNER_TEMP/timeline.json"
+      - name: Project journal
+        run: node timeline.mjs "$RUNNER_TEMP/timeline-engine" "$RUNNER_TEMP/timeline.json"
+      - name: Project approval waits and causes at the journal cutoff
+        env:
+          GITHUB_TOKEN: ${{ secrets.ENGINE_READ_TOKEN }}
+        run: node insights.mjs "$RUNNER_TEMP/timeline-engine" "$RUNNER_TEMP/timeline.json" "$RUNNER_TEMP" --public-live
+      - name: Publish only validated JSON
+        run: bash publish-timeline.sh "$RUNNER_TEMP/timeline.json" "$RUNNER_TEMP/insights.json"
       - if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/timeline-engine" "$RUNNER_TEMP/timeline.json" "$RUNNER_TEMP/timeline.json.tmp"
+        run: rm -rf "$RUNNER_TEMP/timeline-engine" "$RUNNER_TEMP/timeline.json" "$RUNNER_TEMP/timeline.json.tmp" "$RUNNER_TEMP/insights.json"
 
   # Optional environment Wait timer = 10 minutes (repository owner sets it).
   # Cron is the fallback if the timer is absent or GitHub delays a run.

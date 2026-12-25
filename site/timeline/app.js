@@ -30,7 +30,7 @@ const short=ms=>fmtClock(ms).slice(0,5);
 const dur=ms=>{let sec=Math.max(0,Math.round(ms/1000)),m=Math.floor(sec/60),s=sec%60,h=Math.floor(m/60);return h?h+' h '+String(m%60).padStart(2,'0')+' min':m?m+' min '+String(s).padStart(2,'0')+' s':s+' s'};
 let D,start,end,cursor=null,selected=null,selectedEdge=null,pipeline=null,pinned=true,timeZoom=1,layout=null,drag=null,pinchGesture=null,touchTrack=null,suppressClickUntil=0;
 const HOUR=3600000,DAY=24*HOUR,WEEK=7*DAY,MAX_CHART_WIDTH=32768;
-let followLatest=HOUR,refreshStatus='snapshot',refreshBusy=false,pendingData=null,pendingFeedSource=null,activeFeedSource='hourly',fastAvailable=false,refreshTimer=null,lastScrollAt=0,inspection=null;
+let followLatest=HOUR,refreshStatus='snapshot',refreshBusy=false,pendingData=null,pendingFeedSource=null,pendingInsights=null,activeFeedSource='hourly',fastAvailable=false,refreshTimer=null,lastScrollAt=0,inspection=null;
 
 const clip=(a,b,from=start,to=end)=>Math.max(0,Math.min(to,b)-Math.max(from,a));
 const slot=r=>r.role==='gate'?8:r.role==='francois'?0:r.bench;
@@ -401,7 +401,7 @@ function showFreshness(){
  const obs=observed===null?T('No verified journal observation','Aucune observation vérifiée du journal'):
    T('Last verified journal observation: ','Dernière observation vérifiée du journal : ')+fmtDate(observed)+' · '+age(observed)+T(' ago',' auparavant')+(Date.now()-observed>10*60000?T(' · coverage may be stale',' · couverture potentiellement ancienne'):'');
  $('feedStatus').textContent=status;$('observationStatus').textContent=obs;
- const details=Date.parse(INSIGHTS.generatedAt);$('insightStatus').textContent=Number.isFinite(details)?T('Detailed causes and approval waits: hourly snapshot generated ','Causes détaillées et attentes d’accord : snapshot horaire généré ')+fmtDate(details)+T(' · newer runs may not have details yet.',' · les activités plus récentes peuvent ne pas encore avoir de détails.'):T('Detailed causes are unavailable.','Causes détaillées indisponibles.');
+ const details=Date.parse(INSIGHTS.generatedAt);$('insightStatus').textContent=Number.isFinite(details)?T('Detailed causes and approval waits: matched snapshot generated ','Causes détaillées et attentes d’accord : snapshot correspondant généré ')+fmtDate(details):T('Detailed causes are unavailable.','Causes détaillées indisponibles.');
  $('feedStatus').classList.toggle('stale',refreshStatus==='offline'||Date.now()-D.end>(activeFeedSource==='fast'?25:75)*60000)
 }
 function pipelineIdentity(d,alias){return d.pipelines.find(p=>p.alias===alias)}
@@ -425,8 +425,10 @@ function schedulePending(){
 function applyPending(){
  if(!pendingData||!D)return false;
  if(!canApplyPending()){if(!$('ticketDialog').open&&document.visibilityState!=='hidden')schedulePending();return false}
- const next=pendingData,source=pendingFeedSource;pendingData=null;pendingFeedSource=null;
- if(next.end<=D.end||compareTimeline(next,D)<0)return false;
+ const raw=pendingData,source=pendingFeedSource,insights=pendingInsights;pendingData=null;pendingFeedSource=null;pendingInsights=null;
+ if(raw.end<D.end||compareTimeline(raw,D)<0)return false;
+ if(raw.end===D.end&&(!insights||INSIGHTS.generatedAt))return false;
+ setInsights(insights);const next=prepareData(raw);
  const old=D,oldStart=start,oldEnd=end,oldCursor=cursor,oldZoom=timeZoom,oldInspection=inspection;
  const oldPipeline=pipeline,oldRun=selected?mapRun(old,selected.key,next):null,oldState=selected?.state;
  const edgeFrom=selectedEdge?mapRun(old,selectedEdge.from,next):null,edgeTo=selectedEdge?mapRun(old,selectedEdge.to,next):null,edgeKind=selectedEdge?.kind;
@@ -455,9 +457,9 @@ async function refreshLive(){
  refreshBusy=true;let timeout,controller;
  try{
   if(typeof AbortController==='function'){controller=new AbortController();timeout=setTimeout(()=>controller.abort(),15000)}
-  const [feed]=await Promise.all([loadTimelineProjection(validateFeed,controller?.signal),loadInsights(controller?.signal)]);
-  fastAvailable=feed.fastAvailable;const next=prepareData(feed.data);
-  if(!D||next.end>D.end&&compareTimeline(next,D)>=0&&(pendingData===null||next.end>pendingData.end&&compareTimeline(next,pendingData)>=0)){pendingData=next;pendingFeedSource=feed.source;refreshStatus='pending';applyPending()}
+  const feed=await loadTimelineProjection(validateFeed,controller?.signal);
+  fastAvailable=feed.fastAvailable;const next=feed.data;
+  if(!D||(next.end>D.end||next.end===D.end&&feed.insights&&!INSIGHTS.generatedAt)&&compareTimeline(next,D)>=0&&(pendingData===null||next.end>pendingData.end&&compareTimeline(next,pendingData)>=0||next.end===pendingData.end&&feed.insights&&!pendingInsights)){pendingData=next;pendingFeedSource=feed.source;pendingInsights=feed.insights;refreshStatus='pending';applyPending()}
   else if(!pendingData&&D&&'observedThrough' in D)refreshStatus='live';
  }catch(e){if(!pendingData)refreshStatus='offline'}
  finally{if(timeout)clearTimeout(timeout);refreshBusy=false;showFreshness()}
@@ -503,8 +505,8 @@ async function bootTimeline(){
  let timer,controller;
  try{
   if(typeof AbortController==='function'){controller=new AbortController();timer=setTimeout(()=>controller.abort(),15000)}
-  const [feed]=await Promise.all([loadTimelineProjection(validateFeed,controller?.signal),loadInsights(controller?.signal)]);
-  activeFeedSource=feed.source;fastAvailable=feed.fastAvailable;refreshStatus='live';ready(feed.data);startLivePolling()
+  const feed=await loadTimelineProjection(validateFeed,controller?.signal);
+  activeFeedSource=feed.source;fastAvailable=feed.fastAvailable;refreshStatus='live';setInsights(feed.insights);ready(feed.data);startLivePolling()
  }catch(e){document.body.textContent=T('Unable to load timeline: ','Impossible de charger la trace : ')+e.message}
  finally{if(timer)clearTimeout(timer)}
 }
