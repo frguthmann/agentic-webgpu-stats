@@ -203,3 +203,34 @@ assert.equal(read('gateQualifications(corroborated,corroborated.start,corroborat
 assert.equal(read('gateQualifications(corroborated,corroborated.start,corroborated.end,{...gateDetails,generatedAt:null})[1].merged.length'),0);
 assert.equal(read('gateQualifications(corroborated,corroborated.start,corroborated.end,{...gateDetails,pipelines:[{...gateDetails.pipelines[0],end:corroborated.end}]})[1].merged.length'),0);
 console.log('Merge corroboration fixtures passed (same generation, exact edge and timestamp in run).');
+
+// Load is a time-aligned step trace of candidate PRs in actual gate execution,
+// including failed or in-progress gates, not an outcome/merge total.
+ui.loadFixture={pipelines:[{alias:'a',pr:11},{alias:'b',pr:12},{alias:'c',pr:13},{alias:'x'}],runs:[
+ {role:'gate',pipeline:'a',relatedPipelines:['b'],takenAt:1,runningAt:2,end:6,result:'failed'},
+ {role:'gate',pipeline:'b',relatedPipelines:['c'],takenAt:3,runningAt:4,end:8,result:'passed'},
+ {role:'gate',pipeline:'x',takenAt:8,runningAt:8,end:9,result:'passed'},
+ {role:'gate',pipeline:'a',takenAt:9,end:10,result:'in_progress'},
+]};
+assert.deepEqual(JSON.parse(read('JSON.stringify(gateLoad(loadFixture,0,10,[{start:5,end:6}]))')),
+ [{start:0,end:2,count:0},{start:2,end:4,count:2},{start:4,end:5,count:3},
+  {start:5,end:6,count:null},{start:6,end:8,count:2},{start:8,end:9,count:null},{start:9,end:10,count:0}]);
+assert.deepEqual(JSON.parse(read('JSON.stringify(gateLoad(loadFixture,3,7,[]))')),
+ [{start:3,end:4,count:2},{start:4,end:6,count:3},{start:6,end:7,count:2}]);
+// The real renderer has the chart path and pinned label at the bottom of the
+// existing scrollable SVG (not a second scrollport).
+ids.gate.checked=true;read('D=validateFeed(gateFixture);range(D.start,D.end)');
+const loadPath=()=>read('Array.from(svg.children).find(n=>svgGeometry.get(n)?.attrs?.["data-gate-load"]==="")');
+assert.ok(loadPath().attributes.d.includes('M'));
+assert.equal(ids.gateLoadNote.hidden,false);
+assert.ok(ids.laneOverlay.children.some(n=>n.textContent==='PRs in gate'));
+const pathBefore=loadPath().attributes.d;
+read('const pinchTest={base:{...layout},geometry:Array.from(svg.children,n=>({n,...svgGeometry.get(n)}))};previewPinch(2,pinchTest)');
+assert.notEqual(loadPath().attributes.d,pathBefore,'pinch moves the step trace with the same time-axis coordinates');
+read('render()');
+const pathAtZoom=loadPath().attributes.d;
+read('sc.scrollLeft=scrollMax();updateScrollControl()');
+assert.equal(loadPath().attributes.d,pathAtZoom,'pan scrolls the shared SVG without recalculating the step trace');
+ids.gate.checked=false;read('render()');
+assert.equal(loadPath(),undefined);assert.equal(ids.gateLoadNote.hidden,true);
+console.log('Gate load fixtures passed (grouped/overlapping membership, failures, waiting, gaps, boundaries, pinned label, pinch and pan, visibility).');

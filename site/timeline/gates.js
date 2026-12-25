@@ -39,3 +39,24 @@ function gateQualifications(data, from, to, insights) {
  }
  return rows;
 }
+
+// Counts the PRs actually being tested, not the queue awaiting a gate or the
+// number of successful qualifications. Unknown coverage/identities stay unknown.
+function gateLoad(data,from,to,unknown) {
+ const prByAlias=new Map(data.pipelines.map(p=>[p.alias,p.pr]));
+ const spans=data.runs.filter(r=>r.role==='gate'&&r.runningAt!==undefined&&r.runningAt<to&&r.end>from)
+  .map(r=>({start:Math.max(from,r.runningAt),end:Math.min(to,r.end),
+   prs:[r.pipeline,...(r.relatedPipelines||[])].map(p=>prByAlias.get(p))}))
+  .filter(r=>r.end>r.start);
+ const gaps=unknown.filter(r=>r.start<to&&r.end>from);
+ const points=[...new Set([from,to,...spans.flatMap(r=>[r.start,r.end]),
+  ...gaps.flatMap(r=>[Math.max(from,r.start),Math.min(to,r.end)])])].sort((a,b)=>a-b);
+ const out=[];
+ for(let i=0;i<points.length-1;i++){
+  const start=points[i],end=points[i+1];
+  const prs=spans.filter(r=>r.start<=start&&r.end>start).flatMap(r=>r.prs);
+  const count=gaps.some(r=>r.start<=start&&r.end>start)||prs.some(n=>!Number.isSafeInteger(n)||n<=0)?null:new Set(prs).size;
+  if(out.at(-1)?.count===count)out.at(-1).end=end;else out.push({start,end,count});
+ }
+ return out;
+}

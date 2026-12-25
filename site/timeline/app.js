@@ -54,7 +54,7 @@ function maxTimeZoom(viewport=sc.clientWidth||810){
 }
 const realBenches=()=>D.bench7Since===undefined?[1,2,3,4,5,6]:[1,2,7,3,4,5,6];
 const shownBenches=()=>$('gate').checked?[...realBenches(),8]:realBenches();
-function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?45:57,lanes=shownBenches(),H=top+row*(lanes.length+1)+34;return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
+function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?45:57,lanes=shownBenches(),H=top+row*(lanes.length+1)+34+(lanes.includes(8)?52:0);return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
 function timeX(t){return layout.L+(t-start)/(end-start)*layout.P}
 function timeAtX(x){return clamp(start+(x-layout.L)/layout.P*(end-start),start,end)}
 function resetView(){
@@ -176,6 +176,37 @@ function updateVisibleLabels(a,b){
  for(const [i,label] of visibleLabels){if(!values.has(i))values.set(i,span>0?dec(clamp(100*metrics(i,a,b).a/span,0,100).toFixed(1))+' % '+T('active','actif'):'—');label.textContent=values.get(i)}
 }
 function drawLabel(host,i,y){let full=roles[i-1],label=node('text',{x:8,y:y+14,class:'tracklabel','aria-label':full},abbrev[i-1]),metric=node('text',{x:8,y:y+31,class:'trackmetric'});label.append(node('title',{},full));host.append(label,metric);visibleLabels.push([i,metric])}
+// Draw on the same SVG/time axis as the gate blocks, including the pinch preview.
+function drawGateLoadLabel(host,y,peak){
+ host.append(node('text',{x:8,y:y+15,class:'tracklabel'},T('PRs in gate','PR en gate')),
+  node('text',{x:8,y:y+32,class:'trackmetric'},'0–'+peak));
+}
+function drawGateLoad(y){
+ const {L,P}=layout,rows=gateLoad(D,start,end,unknownFor(8));
+ const peak=Math.max(1,...rows.map(r=>r.count??0)),bottom=y+45;
+ const level=count=>bottom-count/peak*36;
+ append('rect',{x:0,y,width:layout.W,height:52,fill:'#14222e','fill-opacity':.78});
+ drawGateLoadLabel(svg,y,peak);
+ for(const count of [0,peak]){
+  const yy=level(count);
+  append('line',{x1:L,y1:yy,x2:L+P,y2:yy,stroke:'#354351','stroke-dasharray':'3 5','pointer-events':'none'});
+ }
+ let d='',previous=null;
+ for(const r of rows){
+  const x1=timeX(r.start),x2=timeX(r.end);
+  if(r.count===null){
+   append('line',{x1,y1:bottom,x2,y2:bottom,stroke:COL.u,'stroke-width':3,'stroke-dasharray':'3 4','pointer-events':'none','data-gate-load-unknown':''});
+   previous=null;continue;
+  }
+  const yy=level(r.count);
+  d+=(previous===null?'M':' L')+x1+' '+yy+' L'+x2+' '+yy;
+  previous=r.count;
+ }
+ const path=append('path',{d:d.trim(),fill:'none',stroke:'#28ddd0','stroke-width':2.4,'stroke-linejoin':'round','pointer-events':'none','data-gate-load':'',
+  'aria-label':T('PRs being tested in the gate over time, scale 0 to ','PR testées dans le gate au fil du temps, échelle de 0 à ')+peak});
+ path.append(node('title',{},T('PRs being tested (including failed attempts); purple gaps: unknown','PR en cours de test (échecs inclus) ; pointillés violets : inconnu')));
+ return peak;
+}
 function render(){
   if(pinchGesture)return; // Preserve original TouchEvent target until fingers lift.
   svg.removeAttribute('preserveAspectRatio');
@@ -247,9 +278,12 @@ function render(){
       hit.addEventListener('pointerenter',ev=>{if(ev.pointerType!=='touch')showTip(ev,edgeLabel(e)+'\n'+runName(a)+' → '+runName(b))});hit.addEventListener('pointerleave',hideTip)
     }
   }
+  const gateLoadY=top+row*(lanes.length+1),gateLoadPeak=lanes.includes(8)?drawGateLoad(gateLoadY):null;
+  $('gateLoadNote').hidden=gateLoadPeak===null;
   if(cursor!==null&&cursor>=start&&cursor<=end){let x=timeX(cursor);append('line',{x1:x,y1:38,x2:x,y2:H-16,stroke:'#fff','stroke-width':1.4,'stroke-dasharray':'5 3','pointer-events':'none'});append('text',{x:clamp(x,L+45,W-50),y:H-7,'text-anchor':'middle',class:'axis'},fmt(cursor))}
   append('line',{x1:L,y1:36,x2:L,y2:H-24,stroke:'#708799','stroke-width':1});
   overlay.setAttribute('viewBox','0 0 '+L+' '+H);overlay.replaceChildren();overlay.append(node('rect',{x:0,y:0,width:L,height:H,fill:'#111a24'}),node('text',{x:8,y:25,class:'trackheader'},T('BENCHES','POSTES')));drawHisLabel(overlay,Y(0),L,row);for(const i of lanes){let y=Y(i);overlay.append(node('rect',{x:0,y:y-5,width:L,height:row,fill:i%2?'#192430':'#151f29'}));drawLabel(overlay,i,y)}
+  if(gateLoadPeak!==null){overlay.append(node('rect',{x:0,y:gateLoadY,width:L,height:52,fill:'#14222e'}));drawGateLoadLabel(overlay,gateLoadY,gateLoadPeak)}
   syncOverlay();updateScrollControl()
 }
 function pointTime(ev){let b=svg.getBoundingClientRect();return timeAtX((ev.clientX-b.left)*layout.W/b.width)}
