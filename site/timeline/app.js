@@ -10,6 +10,17 @@ function translatedLabels(){
  labels=lang==='fr'?{fix:'Correction',write:'Implémentation',planner:'Planification',spec:'Revue spéc.',rule:'Revue règles',merge:'Merge',gate:'Gate complet'}:{fix:'Fix',write:'Implementation',planner:'Planning',spec:'Spec review',rule:'Rule review',merge:'Merge',gate:'Full gate'};
 }
 translatedLabels();
+// One row for each agent. Rows 1 to 8 keep the bench numbers of the feed (8 is the gate); the loop has more agents than
+// benches since 25 December 2026, so the rows from 11 on exist only on this page. A row has the coverage and the causes of its bench.
+const ROWS={write:[1,2,7],fix:[11,12,13],planner:[3],spec:[4,14],rule:[5,15],merge:[6],gate:[8]};
+const ROW_BENCH={11:1,12:1,13:1,14:4,15:5};
+const ROW_ORDER=[1,2,7,11,12,13,3,4,14,5,15,6];
+function rowTexts(i){
+ const extra=lang==='fr'?{11:['Correcteur 1','Corr. 1'],12:['Correcteur 2','Corr. 2'],13:['Correcteur 3','Corr. 3'],4:['Revue de spécification 1','Spéc. 1'],14:['Revue de spécification 2','Spéc. 2'],5:['Revue des règles 1','Règles 1'],15:['Revue des règles 2','Règles 2']}:
+  {11:['Fixer 1','Fixer 1'],12:['Fixer 2','Fixer 2'],13:['Fixer 3','Fixer 3'],4:['Spec review 1','Spec 1'],14:['Spec review 2','Spec 2'],5:['Rule review 1','Rules 1'],15:['Rule review 2','Rules 2']};
+ return extra[i]||[roles[i-1],abbrev[i-1]]
+}
+const rowName=i=>rowTexts(i)[0];
 const edgeLabel=e=>({
  gate_to_fix:T('Failed gate to fix','Gate rouge vers correction'),
  approval_to_run:T('Answer from François to next step','Réponse de François vers la suite'),
@@ -33,7 +44,7 @@ const HOUR=3600000,DAY=24*HOUR,WEEK=7*DAY,MAX_CHART_WIDTH=32768;
 let followLatest=HOUR,refreshStatus='snapshot',refreshBusy=false,pendingData=null,pendingFeedSource=null,pendingInsights=null,activeFeedSource='hourly',fastAvailable=false,refreshTimer=null,lastScrollAt=0,inspection=null;
 
 const clip=(a,b,from=start,to=end)=>Math.max(0,Math.min(to,b)-Math.max(from,a));
-const slot=r=>r.role==='gate'?8:r.role==='francois'?0:r.bench;
+const slot=r=>r.role==='gate'?8:r.role==='francois'?0:D.rowOf.get(r.key);
 const pipelineInfo=r=>D.pipelinesByAlias?.get(r.pipeline)||D.pipelines.find(p=>p.alias===r.pipeline);
 const runName=r=>{let p=pipelineInfo(r);return p?([p.ticket,p.pr?'#'+p.pr:null].filter(Boolean).join(' · ')||r.pipeline):r.pipeline};
 const pipelineKey=r=>r.pipeline;
@@ -52,9 +63,9 @@ function maxTimeZoom(viewport=sc.clientWidth||810){
  const {L,R,base}=chartWidth(viewport);
  return Math.max(1,Math.min(128,(MAX_CHART_WIDTH-L-R)/base))
 }
-const realBenches=()=>D.bench7Since===undefined?[1,2,3,4,5,6]:[1,2,7,3,4,5,6];
-const shownBenches=()=>$('gate').checked?[...realBenches(),8]:realBenches();
-function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?45:57,lanes=shownBenches(),H=top+row*(lanes.length+1)+34+(lanes.includes(8)?52:0);return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
+const realRows=()=>ROW_ORDER.filter(i=>i===7?D.bench7Since!==undefined:!ROW_BENCH[i]||D.runsByRow[i].length>0);
+const shownRows=()=>$('gate').checked?[...realRows(),8]:realRows();
+function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?40:46,lanes=shownRows(),H=top+row*(lanes.length+1)+34+(lanes.includes(8)?52:0);return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
 function timeX(t){return layout.L+(t-start)/(end-start)*layout.P}
 function timeAtX(x){return clamp(start+(x-layout.L)/layout.P*(end-start),start,end)}
 function resetView(){
@@ -68,15 +79,25 @@ function pan(frac){sc.scrollLeft=clamp(sc.scrollLeft+layout.viewport*frac,0,scro
 function fit(){resetView()}
 function zoomTo(factor,localX){if(!layout)return;let x=localX??(layout.L+Math.max(1,layout.viewport-layout.L)/2);x=clamp(x,pinned?layout.L:0,layout.viewport);let at=timeAtX(sc.scrollLeft+x);let next=clamp(timeZoom*factor,1,maxTimeZoom());if(Math.abs(next-timeZoom)<1e-8)return;timeZoom=next;render();sc.scrollLeft=clamp(timeX(at)-x,0,scrollMax());updateScrollControl()}
 function sync(){let h=D.end-D.start;$('start').max=$('end').max=Math.ceil(h/1000);$('start').value=Math.round((start-D.start)/1000);$('end').value=Math.round((end-D.start)/1000);$('from').textContent=fmtDate(start);$('to').textContent=fmtDate(end);for(let [id,span] of [['h1',HOUR],['h6',6*HOUR],['h24',DAY],['all',WEEK]]){$(id).classList.toggle('selected',Math.abs(end-D.end)<1000&&Math.abs(start-Math.max(D.start,D.end-span))<1000)}$('fit').classList.toggle('selected',timeZoom===1);$('zout').disabled=timeZoom<=1;$('zin').disabled=timeZoom>=maxTimeZoom()-1e-8;$('pipeline').value=pipeline||'';$('clear').disabled=!pipeline&&!selectedEdge}
-function series(i){return D.runsByBench?.[i]||D.runs.filter(r=>slot(r)===i).sort((a,b)=>a.takenAt-b.takenAt)}
+function series(i){return D.runsByRow[i]||[]}
 // Unknown is explicit lack of evidence, never empty. Merge coverage gaps
 // per lane and subtract them from every recorded occupancy interval.
-function unknownFor(i){return D.unknownByBench?.[i]||[]}
-function intervalsMinus(a,b,i){
- let out=[],x=a,items=unknownFor(i),lo=0,hi=items.length;while(lo<hi){const mid=(lo+hi)>>1;if(items[mid].end<=a)lo=mid+1;else hi=mid}for(let j=lo;j<items.length;j++){let u=items[j];if(u.end<=x)continue;if(u.start>=b)break;if(u.start>x)out.push([x,Math.min(u.start,b)]);x=Math.max(x,u.end);if(x>=b)break}
+function unknownFor(i){return D.unknownByRow[i]||[]}
+function intervalsMinus(a,b,items){
+ let out=[],x=a,lo=0,hi=items.length;while(lo<hi){const mid=(lo+hi)>>1;if(items[mid].end<=a)lo=mid+1;else hi=mid}for(let j=lo;j<items.length;j++){let u=items[j];if(u.end<=x)continue;if(u.start>=b)break;if(u.start>x)out.push([x,Math.min(u.start,b)]);x=Math.max(x,u.end);if(x>=b)break}
  if(x<b)out.push([x,b]);return out;
 }
-// Runs that overlap on a bench share its height; a run alone keeps all of it.
+// Gives each run a row of its own kind: the one of its bench when it is free, else the first free one. When a kind has
+// more agents than rows, the runs that overlap share the height of a row.
+function assignRows(runs){
+ const rowOf=new Map(),until={};
+ for(const r of [...runs].sort((a,b)=>a.takenAt-b.takenAt)){
+  const rows=ROWS[r.role],own=rows[Math.max(0,[1,2,7].indexOf(r.bench))]??rows[0];
+  const free=[own,...rows].find(i=>(until[i]??0)<=r.takenAt)??own;
+  rowOf.set(r.key,free);until[free]=Math.max(until[free]??0,r.end)
+ }
+ return rowOf
+}
 function assignTracks(runs){
  const tracks=new Map();let group=[],free=[],until=-Infinity;
  const close=()=>{for(const [key,at] of group)tracks.set(key,{at,of:free.length});group=[];free=[]};
@@ -87,25 +108,26 @@ function assignTracks(runs){
  }
  close();return tracks
 }
-function partsFor(r){return (r.runningAt!==undefined?[[r.takenAt,r.runningAt,'w'],[r.runningAt,r.end,'a']]:[[r.takenAt,r.end,'w']]).flatMap(([a,b,k])=>intervalsMinus(a,b,slot(r)).map(([l,h])=>[l,h,k]))}
+function partsFor(r,gaps=unknownFor(slot(r))){return (r.runningAt!==undefined?[[r.takenAt,r.runningAt,'w'],[r.runningAt,r.end,'a']]:[[r.takenAt,r.end,'w']]).flatMap(([a,b,k])=>intervalsMinus(a,b,gaps).map(([l,h])=>[l,h,k]))}
 // Total length of some intervals inside a period, where two that overlap count once.
 function covered(list,from,to){let n=0,until=from;for(const [l,h] of list.sort((a,b)=>a[0]-b[0])){const a=Math.max(l,until),b=Math.min(h,to);if(b>a){n+=b-a;until=b}}return n}
-// Several agents can share a bench: it is active as soon as one of them works.
-function metrics(i,from=start,to=end){
- const active=[],busy=[];let u=0;for(let r of series(i)){if(r.end<=from||r.takenAt>=to)continue;for(let [l,h,k] of partsFor(r)){busy.push([l,h]);if(k==='a')active.push([l,h])}}
+function metrics(i,from=start,to=end){return metricsOf(series(i),unknownFor(i),from,to)}
+// A bench of the loop, which several agents can share: it is active as soon as one of them works.
+function benchMetrics(i){return metricsOf(D.runsByBench[i],D.unknownByBench[i],start,end)}
+function metricsOf(runs,gaps,from,to){
+ const active=[],busy=[];let u=0;for(let r of runs){if(r.end<=from||r.takenAt>=to)continue;for(let [l,h,k] of partsFor(r,gaps)){busy.push([l,h]);if(k==='a')active.push([l,h])}}
  const a=covered(active,from,to),w=covered(busy,from,to)-a;
- for(let x of unknownFor(i))u+=clip(x.start,x.end,from,to);
+ for(let x of gaps)u+=clip(x.start,x.end,from,to);
  return {a,w,u,e:Math.max(0,to-from-a-w-u)}
 }
 function stateSummary(){
- let total={a:0,w:0,e:0,u:0};let benches=realBenches(),rows=benches.map(i=>metrics(i));
- $('activeLabel').textContent=T('Total active ('+benches.length+' benches)','Activité totale ('+benches.length+' postes)');
- rows.forEach(x=>Object.keys(total).forEach(k=>total[k]+=x[k]));
- $('activeTotal').textContent=dur(total.a);$('waitTotal').textContent=dur(total.w);$('emptyTotal').textContent=dur(total.e);$('unknownTotal').textContent=dur(total.u);
- $('util').textContent=dec((100*total.a/(benches.length*(end-start))).toFixed(1))+' %';
+ const rows=realRows().filter(i=>i!==6).map(i=>metrics(i)),a=rows.reduce((n,m)=>n+m.a,0),w=rows.reduce((n,m)=>n+m.w,0);
+ const unknown=metrics(3).u,known=end-start-unknown;
+ $('activeTotal').textContent=dur(a);$('waitTotal').textContent=dur(w);$('unknownTotal').textContent=dur(unknown);
+ $('util').textContent=known<60000?'—':dec((a/known).toFixed(1));
  let tbody=$('metrics');tbody.replaceChildren();let ms=end-start;
- for(let i of shownBenches()){let m=metrics(i);
-  let tr=document.createElement('tr');let cells=[roles[i-1],null,dur(m.a),dur(m.w),dur(m.e),dur(m.u),dec((100*m.a/ms).toFixed(1))+' %'];
+ for(let i of shownRows()){let m=metrics(i);
+  let tr=document.createElement('tr');let cells=[rowName(i),null,dur(m.a),dur(m.w),dur(m.e),dur(m.u),dec((100*m.a/ms).toFixed(1))+' %'];
   cells.forEach((v,j)=>{let td=document.createElement('td');if(j===1){const bar=document.createElement('div');bar.className='meter';for(let k of ['a','w','e','u']){let el=document.createElement('i');el.style.width=(100*m[k]/ms)+'%';el.style.background=COL[k];bar.append(el)}td.append(bar)}else td.textContent=v;tr.append(td)});tbody.append(tr)
  }
  showInsights();showGates()
@@ -190,7 +212,7 @@ function updateVisibleLabels(a,b){
  const span=b-a,values=new Map();
  for(const [i,label] of visibleLabels){if(!values.has(i))values.set(i,span>0?dec(clamp(100*metrics(i,a,b).a/span,0,100).toFixed(1))+' % '+T('active','actif'):'—');label.textContent=values.get(i)}
 }
-function drawLabel(host,i,y){let full=roles[i-1],label=node('text',{x:8,y:y+14,class:'tracklabel','aria-label':full},abbrev[i-1]),metric=node('text',{x:8,y:y+31,class:'trackmetric'});label.append(node('title',{},full));host.append(label,metric);visibleLabels.push([i,metric])}
+function drawLabel(host,i,y){let [full,brief]=rowTexts(i),label=node('text',{x:8,y:y+14,class:'tracklabel','aria-label':full},brief),metric=node('text',{x:8,y:y+31,class:'trackmetric'});label.append(node('title',{},full));host.append(label,metric);visibleLabels.push([i,metric])}
 // Draw on the same SVG/time axis as the gate blocks, including the pinch preview.
 function drawGateLoadLabel(host,y,peak){
  host.append(node('text',{x:8,y:y+15,class:'tracklabel'},T('PRs in gate','PR en gate')),
@@ -235,12 +257,12 @@ function render(){
   const tickLabel=t=>longPeriod?formatter(step<DAY?'day-clock':'weekday',{day:'2-digit',month:'2-digit',...(step<DAY?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{weekday:'short'})}).format(t):step<60000?fmtClock(t):short(t);
   append('rect',{x:0,y:0,width:W,height:H,fill:'#111a24'});append('text',{x:8,y:25,class:'trackheader'},T('BENCHES','POSTES'));
   for(let t=Math.ceil(start/step)*step;t<=end;t+=step){let x=timeX(t);append('line',{x1:x,y1:36,x2:x,y2:H-20,stroke:'#354351','stroke-dasharray':'3 5'});append('text',{x,y:29,'text-anchor':x>W-50?'end':'middle',class:'axis'},tickLabel(t))}
-  for(const i of lanes){let y=Y(i);append('rect',{x:0,y:y-5,width:W,height:row,fill:i%2?'#192430':'#151f29','fill-opacity':.6});drawLabel(svg,i,y);let bg=append('rect',{x:L,y:y+1,width:P,height:barH,rx:4,fill:COL.e,class:'empty',tabindex:'0','aria-label':roles[i-1]+' · '+T('empty','vide')});bg.addEventListener('click',ev=>{if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();selectEmpty(i,pointTime(ev))})}
+  for(const i of lanes){let y=Y(i);append('rect',{x:0,y:y-5,width:W,height:row,fill:lanes.indexOf(i)%2?'#192430':'#151f29','fill-opacity':.6});drawLabel(svg,i,y);let bg=append('rect',{x:L,y:y+1,width:P,height:barH,rx:4,fill:COL.e,class:'empty',tabindex:'0','aria-label':rowName(i)+' · '+T('empty','vide')});bg.addEventListener('click',ev=>{if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();selectEmpty(i,pointTime(ev))})}
   for(let t=Math.ceil(start/step)*step;t<=end;t+=step){let x=timeX(t);append('line',{x1:x,y1:top,x2:x,y2:H-30,stroke:'#9baabc','stroke-opacity':.16,'pointer-events':'none'})}
   drawInsights(Y,barH,lanes,W,row);
   for(const i of lanes)for(let u of unknownFor(i)){
    const a=Math.max(start,u.start),b=Math.min(end,u.end);if(b<=a)continue;
-   const hit=append('rect',{x:timeX(a),y:Y(i)+1,width:Math.max(1,timeX(b)-timeX(a)),height:barH,rx:2,fill:COL.u,class:'unknown',tabindex:'0',role:'button','aria-label':roles[i-1]+' · '+T('Unknown coverage','Couverture inconnue')+' '+fmt(a)+'–'+fmt(b)});
+   const hit=append('rect',{x:timeX(a),y:Y(i)+1,width:Math.max(1,timeX(b)-timeX(a)),height:barH,rx:2,fill:COL.u,class:'unknown',tabindex:'0',role:'button','aria-label':rowName(i)+' · '+T('Unknown coverage','Couverture inconnue')+' '+fmt(a)+'–'+fmt(b)});
    hit.append(node('title',{},T('No journal coverage','Pas de couverture du journal')+' · '+dur(b-a)));
    hit.addEventListener('click',ev=>{if(!drag?.moved&&Date.now()>=suppressClickUntil){ev.stopPropagation();selectUnknown(i,pointTime(ev))}});
    hit.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();selectUnknown(i,a)}});
@@ -274,7 +296,7 @@ function render(){
     }
   }
   for(const g of compactGroups.values()){
-   const p=append('path',{d:g.paths.join(' '),fill:COL[g.k],opacity:g.dim?.23:1,class:'compact-block','aria-label':roles[g.i-1]+' · '+T('Compact recorded blocks','Blocs enregistrés regroupés')});
+   const p=append('path',{d:g.paths.join(' '),fill:COL[g.k],opacity:g.dim?.23:1,class:'compact-block','aria-label':rowName(g.i)+' · '+T('Compact recorded blocks','Blocs enregistrés regroupés')});
    p.addEventListener('click',ev=>{
     if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();const t=pointTime(ev);
     for(const r of series(g.i)){const part=partsFor(r).find(([a,b,k])=>k===g.k&&a<=t&&t<b);if(part){activateRun(r,g.k,part[0],part[1]);return}}
@@ -298,7 +320,7 @@ function render(){
   $('gateLoadNote').hidden=gateLoadPeak===null;
   if(cursor!==null&&cursor>=start&&cursor<=end){let x=timeX(cursor);append('line',{x1:x,y1:38,x2:x,y2:H-16,stroke:'#fff','stroke-width':1.4,'stroke-dasharray':'5 3','pointer-events':'none'});append('text',{x:clamp(x,L+45,W-50),y:H-7,'text-anchor':'middle',class:'axis'},fmt(cursor))}
   append('line',{x1:L,y1:36,x2:L,y2:H-24,stroke:'#708799','stroke-width':1});
-  overlay.setAttribute('viewBox','0 0 '+L+' '+H);overlay.replaceChildren();overlay.append(node('rect',{x:0,y:0,width:L,height:H,fill:'#111a24'}),node('text',{x:8,y:25,class:'trackheader'},T('BENCHES','POSTES')));drawHisLabel(overlay,Y(0),L,row);for(const i of lanes){let y=Y(i);overlay.append(node('rect',{x:0,y:y-5,width:L,height:row,fill:i%2?'#192430':'#151f29'}));drawLabel(overlay,i,y)}
+  overlay.setAttribute('viewBox','0 0 '+L+' '+H);overlay.replaceChildren();overlay.append(node('rect',{x:0,y:0,width:L,height:H,fill:'#111a24'}),node('text',{x:8,y:25,class:'trackheader'},T('BENCHES','POSTES')));drawHisLabel(overlay,Y(0),L,row);for(const i of lanes){let y=Y(i);overlay.append(node('rect',{x:0,y:y-5,width:L,height:row,fill:lanes.indexOf(i)%2?'#192430':'#151f29'}));drawLabel(overlay,i,y)}
   if(gateLoadPeak!==null){overlay.append(node('rect',{x:0,y:gateLoadY,width:L,height:52,fill:'#14222e'}));drawGateLoadLabel(overlay,gateLoadY,gateLoadPeak)}
   syncOverlay();updateScrollControl()
 }
@@ -322,7 +344,7 @@ function activateRun(r,k,a,b,keyboard=false){
 }
 function selectRun(r,k,a,b){
  inspection={kind:'run',at:a};cursor=clamp(a,start,end);selected={key:r.key,state:k};selectedEdge=null;pipeline=pipeline&&hasPipeline(r,pipeline)?pipeline:pipelineKey(r);let body=$('detailBody');body.replaceChildren(el('p',(k==='a'?T('Active','Actif'):T('Waiting for launch','Attente de lancement'))+' · '+labels[r.role]+' · '+runName(r)));
- let dl=el('dl');addDL(dl,'Pipeline',runName({pipeline}));addPipelineLinks(dl,{pipeline});if(r.pipeline!==pipeline)addPipelineLinks(dl,r,T('Grouped gate · ','Gate groupé · '));for(let alias of r.relatedPipelines||[]){if(alias===pipeline)continue;const info=D.pipelines.find(p=>p.alias===alias);if(info)addPipelineLinks(dl,{pipeline:alias},T('Grouped gate · ','Gate groupé · '))}addDL(dl,T('Bench','Poste'),roles[slot(r)-1]);addDL(dl,T('Duration','Durée'),dur(b-a));addDL(dl,T('Start','Début'),fmt(a));addDL(dl,T('End','Fin'),fmt(b)+(r.open?T(' (cutoff)',' (coupure)'):''));addDL(dl,T('Outcome','Résultat'),resultLabel(r));if(whyLabel(r))addDL(dl,T('Reason','Raison'),whyLabel(r));
+ let dl=el('dl');addDL(dl,'Pipeline',runName({pipeline}));addPipelineLinks(dl,{pipeline});if(r.pipeline!==pipeline)addPipelineLinks(dl,r,T('Grouped gate · ','Gate groupé · '));for(let alias of r.relatedPipelines||[]){if(alias===pipeline)continue;const info=D.pipelines.find(p=>p.alias===alias);if(info)addPipelineLinks(dl,{pipeline:alias},T('Grouped gate · ','Gate groupé · '))}addDL(dl,T('Bench','Poste'),rowName(slot(r)));addDL(dl,T('Duration','Durée'),dur(b-a));addDL(dl,T('Start','Début'),fmt(a));addDL(dl,T('End','Fin'),fmt(b)+(r.open?T(' (cutoff)',' (coupure)'):''));addDL(dl,T('Outcome','Résultat'),resultLabel(r));if(whyLabel(r))addDL(dl,T('Reason','Raison'),whyLabel(r));
  for(let e of allEdges().filter(e=>e.from===r.key||e.to===r.key))addDL(dl,e.to===r.key?T('Follows','Suit'):T('Precedes','Précède'),edgeLabel(e));body.append(dl);body.append(el('p',T('Only identifiers and links are shared; timings from the historical event journal are rounded to the second. GitHub may require sign-in.','Seuls les identifiants et les liens sont partagés ; les horodatages du journal historique sont arrondis à la seconde. GitHub peut demander une connexion.')));showObservation(cursor);render()
 }
 function selectDependency(e,a,b,modal=true){
@@ -332,9 +354,9 @@ function selectDependency(e,a,b,modal=true){
 }
 function selectPipeline(key){inspection=key?{kind:'pipeline'}:null;if(!key)cursor=end;pipeline=key||null;selected=null;selectedEdge=null;if(!pipeline){defaultDetail();render();return}
  let runs=D.runs.filter(pipelineMatches).sort((a,b)=>a.takenAt-b.takenAt);let body=$('detailBody');body.replaceChildren(el('p','Pipeline '+runName({pipeline})+' · '+runs.length+' '+T('recorded events','événements enregistrés')));let dl=el('dl');if(runs.length)addPipelineLinks(dl,{pipeline});for(let r of runs)addDL(dl,labels[r.role],fmt(r.takenAt)+' — '+fmt(r.end)+' · '+resultLabel(r));body.append(dl);render()}
-function selectEmpty(i,t){if(unknownFor(i).some(u=>u.start<=t&&t<u.end)){selectUnknown(i,t);return}inspection={kind:'empty',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;let body=$('detailBody');body.replaceChildren(el('p',roles[i-1]+' · '+T('Empty at ','Vide à ')+fmt(t)),emptyDetail(i,t));showObservation(t);render()}
+function selectEmpty(i,t){if(unknownFor(i).some(u=>u.start<=t&&t<u.end)){selectUnknown(i,t);return}inspection={kind:'empty',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;let body=$('detailBody');body.replaceChildren(el('p',rowName(i)+' · '+T('Empty at ','Vide à ')+fmt(t)),emptyDetail(i,t));showObservation(t);render()}
 function selectUnknown(i,t){inspection={kind:'unknown',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;
- $('detailBody').replaceChildren(el('p',roles[i-1]+' · '+T('Unknown at ','Inconnu à ')+fmt(t)),el('p',T('No reliable journal coverage for this interval; activity, waiting or idle cannot be determined.','Aucune couverture fiable du journal sur cet intervalle ; activité, attente et inactivité indéterminables.')));showObservation(t);render()
+ $('detailBody').replaceChildren(el('p',rowName(i)+' · '+T('Unknown at ','Inconnu à ')+fmt(t)),el('p',T('No reliable journal coverage for this interval; activity, waiting or idle cannot be determined.','Aucune couverture fiable du journal sur cet intervalle ; activité, attente et inactivité indéterminables.')));showObservation(t);render()
 }
 // The aggregate counts gave way to a cause for each empty period: see insights.js.
 function showObservation(){}
@@ -495,16 +517,27 @@ function validateFeed(d){
  if(extended&&d.bench7Since>d.start&&!prepared.unknownByBench[7].some(u=>u.start<=d.start&&u.end>=d.bench7Since))fail();
  return prepared
 }
+function joined(gaps){
+ const merged=[];for(const u of gaps.sort((a,b)=>a.start-b.start)){const last=merged.at(-1);if(last&&u.start<=last.end)last.end=Math.max(last.end,u.end);else merged.push({...u})}return merged
+}
 function prepareData(d,withInsights=true){
  const unknownByBench=Array.from({length:9},()=>[]);
  const unknown=(d.unknown||[]).map(u=>d.bench7Since===undefined&&u.bench===7?{...u,bench:8}:u);
  for(const u of (withInsights?withoutExplained(unknown,d.observedThrough):unknown))unknownByBench[u.bench].push({start:u.start,end:u.end});
  for(let i=1;i<=8;i++){
-  const merged=[];for(const u of unknownByBench[i].sort((a,b)=>a.start-b.start)){const last=merged.at(-1);if(last&&u.start<=last.end)last.end=Math.max(last.end,u.end);else merged.push(u)}unknownByBench[i]=merged
+  unknownByBench[i]=joined(unknownByBench[i])
  }
- const pipelinesByAlias=new Map(d.pipelines.map(p=>[p.alias,p])),runsByBench=Array.from({length:9},()=>[]);for(let r of d.runs)runsByBench[slot(r)].push(r);for(let i=1;i<=8;i++)runsByBench[i].sort((a,b)=>a.takenAt-b.takenAt);
- const tracks=new Map(runsByBench.flatMap(runs=>[...assignTracks(runs)]));
- return {...d,unknownByBench,pipelinesByAlias,runsByBench,tracks,observations:[...d.observations].sort((a,b)=>a.at-b.at)}
+ const pipelinesByAlias=new Map(d.pipelines.map(p=>[p.alias,p])),runsByBench=Array.from({length:9},()=>[]);
+ const runs=[...d.runs].sort((a,b)=>a.takenAt-b.takenAt),rowOf=assignRows(runs),runsByRow=Array.from({length:16},()=>[]);
+ for(const r of runs){runsByBench[r.role==='gate'?8:r.bench].push(r);runsByRow[rowOf.get(r.key)].push(r)}
+ // A gap is known only where its bench was free. In a row where an agent was at work, the gap stays unknown.
+ const unknownByRow=runsByRow.map((mine,i)=>{
+  const bench=ROW_BENCH[i]??i,all=[...(unknownByBench[bench]||[])];
+  for(const u of unknown)if(u.bench===(i===8?8:3))for(const r of mine)if(r.takenAt<u.end&&r.end>u.start)all.push({start:Math.max(u.start,r.takenAt),end:Math.min(u.end,r.end)});
+  return joined(all)
+ });
+ const tracks=new Map(runsByRow.flatMap(runs=>[...assignTracks(runs)]));
+ return {...d,unknownByBench,unknownByRow,pipelinesByAlias,runsByBench,runsByRow,rowOf,tracks,observations:[...d.observations].sort((a,b)=>a.at-b.at)}
 }
 function populatePipelines(){
  const sel=$('pipeline');let all=el('option',T('All pipelines','Tous les pipelines'));all.value='';sel.replaceChildren(all);
@@ -568,7 +601,7 @@ function applyPending(){
   const phase=phases.find(([a,b])=>oldInspection?.at>=a&&oldInspection.at<b)||phases[0];
   if(phase)selectRun(oldRun,oldState,phase[0],phase[1]);else if(pipeline)selectPipeline(pipeline);else defaultDetail()
  }else if(pipeline)selectPipeline(pipeline);
- else if(oldInspection?.bench&&shownBenches().includes(oldInspection.bench)&&oldInspection.at>=start&&oldInspection.at<=end){
+ else if(oldInspection?.bench&&shownRows().includes(oldInspection.bench)&&oldInspection.at>=start&&oldInspection.at<=end){
   const i=oldInspection.bench,t=oldInspection.at;
   if(unknownFor(i).some(u=>u.start<=t&&t<u.end))selectUnknown(i,t);
   else {const active=series(i).map(r=>[r,partsFor(r).find(([a,b])=>a<=t&&t<b)]).find(([,part])=>part);if(active)selectRun(active[0],active[1][2],active[1][0],active[1][1]);else selectEmpty(i,t)}

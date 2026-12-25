@@ -139,16 +139,14 @@ assert.throws(()=>read('validateFeed({...newSeven,unknown:[...newSeven.unknown,{
 mobile=true;sc.clientWidth=320;
 read('D=prepareData(oldSeven);range(D.start,D.end);render()');
 assert.equal(read('layout.lanes.join(",")'),'1,2,3,4,5,6,8');
-assert.equal(ids.activeLabel.textContent,'Total active (6 benches)');
 read('D=prepareData(newSeven);range(D.start,D.end);render()');
-assert.equal(read('layout.lanes.join(",")'),'1,2,7,3,4,5,6,8');
-assert.equal(ids.activeLabel.textContent,'Total active (7 benches)');
-assert.equal(read('visibleLabels.find(([i])=>i===7)[1].textContent'),'12.5 % active');
+assert.equal(read('layout.lanes.join(",")'),'1,2,7,13,3,4,5,6,8');
+assert.equal(read('visibleLabels.find(([i])=>i===13)[1].textContent'),'12.5 % active');
 assert.equal(read('visibleLabels.find(([i])=>i===8)[1].textContent'),'12.5 % active');
 assert.equal(read('roles[6]'),'Implementer 3');
 assert.equal(sc.scrollWidth,sc.clientWidth);
 ids.gate.checked=false;read('render()');
-assert.equal(read('layout.lanes.join(",")'),'1,2,7,3,4,5,6');
+assert.equal(read('layout.lanes.join(",")'),'1,2,7,13,3,4,5,6');
 assert.equal(read('visibleLabels.filter(([i])=>i===7).length'),2);
 assert.equal(read('visibleLabels.filter(([i])=>i===8).length'),0);
 console.log('Extended feed, legacy coverage, mobile labels and gate toggle fixtures passed.');
@@ -235,9 +233,16 @@ ids.gate.checked=false;read('render()');
 assert.equal(loadPath(),undefined);assert.equal(ids.gateLoadNote.hidden,true);
 console.log('Gate load fixtures passed (grouped/overlapping membership, failures, waiting, gaps, boundaries, pinned label, pinch and pan, visibility).');
 
-// Two agents on one bench: each block keeps half of the height, and their time counts once.
-ui.sharedBench={...ui.fixture,unknown:[],runs:[[0,4],[1,3],[4,5]].map(([a,b],i)=>({id:'E1'+i,key:'E1'+i,bench:1,role:i===1?'fix':'write',pipeline:'P01',takenAt:origin+a*H,runningAt:origin+(a+.5)*H,end:origin+b*H,result:'done'}))};
+// Two agents that share a bench number: each one has its own row, and nothing hides the other.
+ui.sharedBench={...ui.fixture,unknown:[],runs:[['write',1,0,4],['write',1,1,3],['fix',1,1,3],['spec',4,2,4],['spec',4,2,5],['write',1,4,5]].map(([role,bench,a,b],i)=>({id:'E1'+i,key:'E1'+i,bench,role,pipeline:'P01',takenAt:origin+a*H,runningAt:origin+(a+.5)*H,end:origin+b*H,result:'done'}))};
 runInNewContext('D=prepareData(sharedBench);start=D.start;end=D.end',ui);
-assert.deepEqual(JSON.parse(JSON.stringify(read('metrics(1)'))),{a:4*H,w:H,u:0,e:3*H});
-assert.deepEqual(JSON.parse(JSON.stringify(read('[...D.tracks]'))),[['E10',{at:0,of:2}],['E11',{at:1,of:2}],['E12',{at:0,of:1}]]);
-console.log('Shared bench UI fixtures passed.');
+const plain=code=>JSON.parse(JSON.stringify(read(code)));
+assert.deepEqual(plain('[...D.rowOf]'),[['E10',1],['E11',2],['E12',11],['E13',4],['E14',14],['E15',1]]);
+assert.deepEqual(plain('realRows()'),[1,2,11,3,4,14,5,6],'rows that no agent used stay away');
+assert.deepEqual(plain('metrics(1)'),{a:4*H,w:H,u:0,e:3*H});
+assert.deepEqual(plain('benchMetrics(1)'),{a:4*H,w:H,u:0,e:3*H},'a shared bench counts once');
+assert.equal(read('Math.max(...[...D.tracks.values()].map(t=>t.of))'),1);
+// More agents of one kind than rows: the last ones share a row.
+ui.crowded={...ui.sharedBench,runs:[0,1,2].map(i=>({...ui.sharedBench.runs[3],id:'E2'+i,key:'E2'+i}))};
+assert.equal(read('Math.max(...[...prepareData(crowded).tracks.values()].map(t=>t.of))'),2);
+console.log('One row for each agent fixtures passed.');

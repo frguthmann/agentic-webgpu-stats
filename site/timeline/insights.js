@@ -82,14 +82,14 @@ function emptyDetail(i,t){
 function showInsights(){
  $('noCauses').hidden=INSIGHTS.causesKnown;$('hisTotal').textContent=INSIGHTS.causesKnown?dur(hisTime()):'—';
  $('mergedTotal').textContent=INSIGHTS.pipelines.filter(p=>p.state==='merged'&&p.end>start&&p.end<=end).length;
- const writerIds=realBenches().filter(i=>[1,2,7].includes(i)),writers=writerIds.map(i=>metrics(i)),known=writerIds.length*(end-start)-writers.reduce((n,m)=>n+m.u,0),empty=writers.reduce((n,m)=>n+m.e,0);
+ const writerIds=D.bench7Since===undefined?[1,2]:[1,2,7],writers=writerIds.map(i=>benchMetrics(i)),known=writerIds.length*(end-start)-writers.reduce((n,m)=>n+m.u,0),empty=writers.reduce((n,m)=>n+m.e,0);
  const total={},blame={};
  for(const e of INSIGHTS.empty){const t=writerIds.includes(e.bench)?clip(e.from,e.to):0;if(!t||['silent','stopped'].includes(e.cause))continue;total[e.cause]=(total[e.cause]||0)+t;for(const by of e.by||[])blame[by]=(blame[by]||0)+t}
  const list=Object.entries(total).sort((a,b)=>b[1]-a[1]),all=list.reduce((n,[,t])=>n+t,0),box=$('causes');
  const quote=causeName(list[0]?.[0]).replace(/^./,c=>c.toLowerCase());
- $('headline').textContent=known<60000?T('The journal says nothing about the implementers in this period.','Le journal ne dit rien des implémenteurs sur cette période.'):
-  empty<1000?T('The implementers were busy the whole time.','Les implémenteurs ont été occupés tout le temps.'):
-  T('The implementers were empty ','Les implémenteurs ont été vides ')+share(empty,known)+T(' of the time.',' du temps.')+(INSIGHTS.causesKnown&&all?T(' Main cause: ',' Cause principale : ')+quote+' ('+share(list[0][1],all)+T(' of the empty time).',' du temps vide).'):'');
+ $('headline').textContent=known<60000?T('The journal says nothing about the agents in this period.','Le journal ne dit rien des agents sur cette période.'):
+  empty<1000?T('The places to write or fix were busy the whole time.','Les places pour écrire ou corriger ont été occupées tout le temps.'):
+  T('The places to write or fix were empty ','Les places pour écrire ou corriger ont été vides ')+share(empty,known)+T(' of the time.',' du temps.')+(INSIGHTS.causesKnown&&all?T(' Main cause: ',' Cause principale : ')+quote+' ('+share(list[0][1],all)+T(' of the empty time).',' du temps vide).'):'');
  box.replaceChildren();
  for(const [k,t] of list){const line=el('div'),name=el('span'),dot=el('i'),bar=el('div'),fill=el('i');line.className='cause';dot.className='swatch';bar.className='meter';dot.style.background=fill.style.background=CAUSE_COLORS[k]||COL.e;fill.style.width=100*t/all+'%';bar.append(fill);name.append(dot,causeName(k));line.append(name,bar,el('b',dur(t)));box.append(line)}
  if(!list.length)box.append(el('p',T('No empty period with a known cause here.','Aucune période vide de cause connue ici.')));
