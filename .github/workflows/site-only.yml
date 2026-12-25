@@ -1,0 +1,104 @@
+# Emergency static-site publication. Reuses one explicitly selected, successful
+# main deployment's data. Never reads the private engine or changes live data.
+name: site only
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful numbers workflow run ID
+        required: true
+        type: string
+      source_artifact:
+        description: Its unexpired github-pages artifact ID
+        required: true
+        type: string
+      archive_sha256:
+        description: Exact SHA-256 of that artifact zip (64 lowercase hex characters)
+        required: true
+        type: string
+
+# Serialize with the ordinary Pages publication, without cancelling it.
+concurrency:
+  group: numbers
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Validate the current static site
+        run: |
+          node timeline.test.mjs
+          node insights.test.mjs
+          node timeline-feed.test.mjs
+          python3 site-only-data.test.py
+          node site-only-data.test.mjs
+      - name: Verify the selected successful Pages publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_ARTIFACT: ${{ inputs.source_artifact }}
+          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ && "$SOURCE_ARTIFACT" =~ ^[0-9]+$ &&
+             "$ARCHIVE_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          api="repos/$GITHUB_REPOSITORY/actions"
+          gh api "$api/runs/$SOURCE_RUN" > "$RUNNER_TEMP/source-run.json"
+          jq -e --arg repo "$GITHUB_REPOSITORY" '
+            .repository.full_name == $repo and
+            .head_branch == "main" and .path == ".github/workflows/numbers.yml" and
+            .status == "completed" and .conclusion == "success"
+          ' "$RUNNER_TEMP/source-run.json" >/dev/null
+          gh api "$api/runs/$SOURCE_RUN/jobs?filter=latest" > "$RUNNER_TEMP/source-jobs.json"
+          jq -e 'any(.jobs[]; .name == "publish" and .conclusion == "success" and
+            any(.steps[]; (.name | contains("actions/deploy-pages@")) and .conclusion == "success"))
+          ' "$RUNNER_TEMP/source-jobs.json" >/dev/null
+          gh api "$api/artifacts/$SOURCE_ARTIFACT" > "$RUNNER_TEMP/source-artifact.json"
+          jq -e --arg run "$SOURCE_RUN" --arg head "$(jq -er .head_sha "$RUNNER_TEMP/source-run.json")" \
+            --arg digest "sha256:$ARCHIVE_SHA256" '
+            .name == "github-pages" and .expired == false and
+            (.workflow_run.id | tostring) == $run and .workflow_run.head_branch == "main" and
+            .workflow_run.head_sha == $head and .digest == $digest and .size_in_bytes <= 33554432
+          ' "$RUNNER_TEMP/source-artifact.json" >/dev/null
+          gh api "$api/artifacts/$SOURCE_ARTIFACT/zip" > "$RUNNER_TEMP/source.zip"
+          printf '%s  %s\n' "$ARCHIVE_SHA256" "$RUNNER_TEMP/source.zip" | sha256sum --check
+          echo "Reusing successful numbers publication $SOURCE_RUN, artifact $SOURCE_ARTIFACT"
+      - name: Restore and revalidate only public data
+        run: |
+          set -euo pipefail
+          snapshot="$RUNNER_TEMP/validated-snapshot"
+          python3 site-only-data.py "$RUNNER_TEMP/source.zip" "$snapshot"
+          node site-only-data.mjs "$snapshot"
+          # Every other file in site/ comes from current main. No archive static file is copied.
+          cp "$snapshot/loop.json" "$snapshot/roadmap.json" "$snapshot/timeline.json" site/
+          cp "$snapshot/timeline/insights.json" "$snapshot/timeline/summary.json" site/timeline/
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.page.outputs.page_url }}
+    steps:
+      - id: page
+        uses: actions/deploy-pages@v5
