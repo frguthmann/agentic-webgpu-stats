@@ -65,9 +65,10 @@ function selectWait(w){
  if(held)addDL(dl,T('Ready tickets held','Tickets prêts retenus'),String(held));
  $('detailBody').replaceChildren(el('p',waitName(w.kind)),dl);render()
 }
+/** The journal has causes for its benches, not for an agent: a place to write or fix that stayed empty says why agents were free. */
+function freeCause(i,t){const benches=isAgent(i)?[1,2,7]:[i];return INSIGHTS.empty.find(e=>benches.includes(e.bench)&&e.from<=t&&t<e.to)}
 function emptyDetail(i,t){
- // The journal has causes for its benches, not for an agent: a place to write or fix that stayed empty says why agents were free.
- const benches=isAgent(i)?[1,2,7]:[i],e=INSIGHTS.empty.find(e=>benches.includes(e.bench)&&e.from<=t&&t<e.to);
+ const e=freeCause(i,t);
  if(!e)return el('p',isAgent(i)?T('This agent had no task, and no place to write or fix was empty.','Cet agent n’avait pas de tâche, et aucune place pour écrire ou corriger n’était vide.'):T('Nothing was running at this recorded instant.','Rien ne tournait à cet instant enregistré.'));
  const dl=el('dl');addDL(dl,isAgent(i)?T('Why no ticket started','Pourquoi aucun ticket ne partait'):'Cause',causeName(e.cause));if(e.by)addDL(dl,T('Held by','Retenu par'),e.by.join(', '));if(e.tickets)addDL(dl,T('Ready tickets held','Tickets prêts retenus'),String(e.tickets));
  addDL(dl,T('Start','Début'),fmt(e.from));addDL(dl,T('End','Fin'),fmt(e.to));addDL(dl,T('Duration','Durée'),dur(e.to-e.from));return dl

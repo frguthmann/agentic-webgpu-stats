@@ -246,6 +246,9 @@ assert.equal(read('colorOf({role:"spec"},"a")===colorOf({role:"rule"},"a")'),tru
 // Where the insights explain the free benches, a free agent is not unknown, but an agent at work still is.
 read('setInsights({...NO_INSIGHTS,version:2,to:D.end,empty:[1,2,3,4].map(bench=>({bench,from:D.start+5*HOUR,to:D.start+6*HOUR,cause:"files"}))})');
 assert.deepEqual(plain('(p=>[p.unknownByRow[11].length,p.unknownByRow[15].length])(prepareData(crew))'),[0,1]);
+assert.match(read('freeText(12,D.start+4*HOUR)'),/^Agent 2 · free 2 h 00 min\n.*\nCause at [0-9:]+: no task for this agent$/);
+read('INSIGHTS.empty.push({bench:7,from:D.start+3*HOUR,to:D.start+5*HOUR,cause:"files",by:["#5"]})');
+assert.match(read('freeText(12,D.start+4*HOUR)'),/Cause at [0-9:]+: Files held by another PR \(#5\)$/);
 read('setInsights(null)');
 // More agents than rows: the last ones share a row.
 ui.crowded={...ui.crew,runs:[0,1,2,3,4,5,6].map(i=>({...ui.crew.runs[3],id:'E2'+i,key:'E2'+i}))};

@@ -8,9 +8,9 @@ function translatedLabels(){
  labels=lang==='fr'?{fix:'Correction',write:'Implémentation',planner:'Planification',spec:'Revue spéc.',rule:'Revue règles',merge:'Merge',gate:'Gate complet'}:{fix:'Fix',write:'Implementation',planner:'Planning',spec:'Spec review',rule:'Rule review',merge:'Merge',gate:'Full gate'};
 }
 translatedLabels();
-// The color of a block says what the agent does. These colors and the launch color stay apart for color-blind readers
+// The color of a block says what the agent does. Red is kept for failures. These colors and the launch color stay apart for color-blind readers
 // too, so check them again before you change one (unknown time is hatched for that reason).
-const TASK_COLORS={write:'#52d6a5',fix:'#d94f6a',review:'#4a90f0',planner:'#f4f1c9',machine:'#8fa3b5'};
+const TASK_COLORS={write:'#52d6a5',fix:'#e06fb8',review:'#5b9df5',planner:'#e8e2f5',machine:'#8fa3b5'};
 const taskOf=r=>({spec:'review',rule:'review',merge:'machine',gate:'machine'}[r.role]||r.role);
 const colorOf=(r,k)=>k==='w'?COL.w:TASK_COLORS[taskOf(r)];
 const UNKNOWN_FILL='repeating-linear-gradient(135deg,#b66ed9 0 3px,#6d4a86 3px 6px)';
@@ -268,14 +268,14 @@ function render(){
   const tickLabel=t=>longPeriod?formatter(step<DAY?'day-clock':'weekday',{day:'2-digit',month:'2-digit',...(step<DAY?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{weekday:'short'})}).format(t):step<60000?fmtClock(t):short(t);
   append('rect',{x:0,y:0,width:W,height:H,fill:'#111a24'});append('text',{x:8,y:25,class:'trackheader'},'AGENTS');
   for(let t=Math.ceil(start/step)*step;t<=end;t+=step){let x=timeX(t);append('line',{x1:x,y1:36,x2:x,y2:H-20,stroke:'#354351','stroke-dasharray':'3 5'});append('text',{x,y:29,'text-anchor':x>W-50?'end':'middle',class:'axis'},tickLabel(t))}
-  for(const i of lanes){let y=Y(i);append('rect',{x:0,y:y-5,width:W,height:row,fill:lanes.indexOf(i)%2?'#192430':'#151f29','fill-opacity':.6});drawLabel(svg,i,y);let bg=append('rect',{x:L,y:y+1,width:P,height:barH,rx:4,fill:COL.e,class:'empty',tabindex:'0','aria-label':rowName(i)+' · '+T('free','libre')});bg.addEventListener('click',ev=>{if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();selectEmpty(i,pointTime(ev))})}
+  for(const i of lanes){let y=Y(i);append('rect',{x:0,y:y-5,width:W,height:row,fill:lanes.indexOf(i)%2?'#192430':'#151f29','fill-opacity':.6});drawLabel(svg,i,y);let bg=append('rect',{x:L,y:y+1,width:P,height:barH,rx:4,fill:COL.e,class:'empty',tabindex:'0','aria-label':rowName(i)+' · '+T('free','libre')});bg.addEventListener('click',ev=>{if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();selectEmpty(i,pointTime(ev),ev)})}
   for(let t=Math.ceil(start/step)*step;t<=end;t+=step){let x=timeX(t);append('line',{x1:x,y1:top,x2:x,y2:H-30,stroke:'#9baabc','stroke-opacity':.16,'pointer-events':'none'})}
   drawInsights(Y,barH,lanes,W,row);
   for(const i of lanes)for(let u of unknownFor(i)){
    const a=Math.max(start,u.start),b=Math.min(end,u.end);if(b<=a)continue;
    const hit=append('rect',{x:timeX(a),y:Y(i)+1,width:Math.max(1,timeX(b)-timeX(a)),height:barH,rx:2,fill:'url(#unknownFill)',class:'unknown',tabindex:'0',role:'button','aria-label':rowName(i)+' · '+T('Unknown coverage','Couverture inconnue')+' '+fmt(a)+'–'+fmt(b)});
    hit.append(node('title',{},T('No journal coverage','Pas de couverture du journal')+' · '+dur(b-a)));
-   hit.addEventListener('click',ev=>{if(!drag?.moved&&Date.now()>=suppressClickUntil){ev.stopPropagation();selectUnknown(i,pointTime(ev))}});
+   hit.addEventListener('click',ev=>{if(!drag?.moved&&Date.now()>=suppressClickUntil){ev.stopPropagation();selectUnknown(i,pointTime(ev),ev)}});
    hit.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();selectUnknown(i,a)}});
   }
   const lookup=new Map(D.runs.map(r=>[r.key,r]));for(const w of INSIGHTS.waits)lookup.set(w.key,waitAsRun(w));
@@ -311,7 +311,7 @@ function render(){
    p.addEventListener('click',ev=>{
     if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();const t=pointTime(ev);
     for(const r of series(g.i)){const part=partsFor(r).find(([a,b,k])=>colorOf(r,k)===g.color&&a<=t&&t<b);if(part){activateRun(r,part[2],part[0],part[1]);return}}
-    selectEmpty(g.i,t)
+    selectEmpty(g.i,t,ev)
    })
   }
   if($('dep').checked){
@@ -365,8 +365,15 @@ function selectDependency(e,a,b,modal=true){
 }
 function selectPipeline(key){inspection=key?{kind:'pipeline'}:null;if(!key)cursor=end;pipeline=key||null;selected=null;selectedEdge=null;if(!pipeline){defaultDetail();render();return}
  let runs=D.runs.filter(pipelineMatches).sort((a,b)=>a.takenAt-b.takenAt);let body=$('detailBody');body.replaceChildren(el('p','Pipeline '+runName({pipeline})+' · '+runs.length+' '+T('recorded events','événements enregistrés')));let dl=el('dl');if(runs.length)addPipelineLinks(dl,{pipeline});for(let r of runs)addDL(dl,labels[r.role],fmt(r.takenAt)+' — '+fmt(r.end)+' · '+resultLabel(r));body.append(dl);render()}
-function selectEmpty(i,t){if(unknownFor(i).some(u=>u.start<=t&&t<u.end)){selectUnknown(i,t);return}inspection={kind:'empty',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;let body=$('detailBody');body.replaceChildren(el('p',rowName(i)+' · '+T('Free at ','Libre à ')+fmt(t)),emptyDetail(i,t));showObservation(t);render()}
-function selectUnknown(i,t){inspection={kind:'unknown',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;
+/** Why a row is free at a time, in a few lines shown where the person tapped: the panel with the details can be off the screen. */
+function freeText(i,t){
+ const before=series(i).filter(r=>r.end<=t).map(r=>r.end),after=series(i).filter(r=>r.takenAt>t).map(r=>r.takenAt),gaps=unknownFor(i);
+ const a=Math.max(D.start,...before,...gaps.filter(u=>u.end<=t).map(u=>u.end)),b=Math.min(D.end,...after,...gaps.filter(u=>u.start>t).map(u=>u.start)),e=freeCause(i,t);
+ const why=e?causeName(e.cause)+(e.by?' ('+e.by.join(', ')+')':''):isAgent(i)?T('no task for this agent','pas de tâche pour cet agent'):T('nothing to run','rien à lancer');
+ return rowName(i)+' · '+T('free','libre')+' '+dur(b-a)+'\n'+fmt(a)+' — '+fmt(b)+'\n'+T('Cause at ','Cause à ')+short(t)+T(': ',' : ')+why
+}
+function selectEmpty(i,t,ev){if(unknownFor(i).some(u=>u.start<=t&&t<u.end)){selectUnknown(i,t,ev);return}if(ev)showTip(ev,freeText(i,t));inspection={kind:'empty',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;let body=$('detailBody');body.replaceChildren(el('p',rowName(i)+' · '+T('Free at ','Libre à ')+fmt(t)),emptyDetail(i,t));showObservation(t);render()}
+function selectUnknown(i,t,ev){if(ev)showTip(ev,rowName(i)+' · '+T('unknown','inconnu')+'\n'+T('The journal is silent here.','Le journal est muet ici.'));inspection={kind:'unknown',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;
  $('detailBody').replaceChildren(el('p',rowName(i)+' · '+T('Unknown at ','Inconnu à ')+fmt(t)),el('p',T('No reliable journal coverage for this interval; activity, waiting or idle cannot be determined.','Aucune couverture fiable du journal sur cet intervalle ; activité, attente et inactivité indéterminables.')));showObservation(t);render()
 }
 // The aggregate counts gave way to a cause for each empty period: see insights.js.
@@ -656,6 +663,7 @@ function ready(data){
  svg.addEventListener('click',ev=>{if(!drag?.moved&&Date.now()>=suppressClickUntil&&(pipeline||selectedEdge))selectPipeline('')});
  svg.addEventListener('pointerdown',ev=>{if(ev.pointerType!=='mouse'||ev.button!==0)return;drag={x:ev.clientX,scroll:sc.scrollLeft,moved:false}});
  window.addEventListener('pointermove',ev=>{if(!drag)return;let dx=ev.clientX-drag.x;if(Math.abs(dx)>5)drag.moved=true;if(drag.moved){sc.scrollLeft=clamp(drag.scroll-dx,0,scrollMax());updateScrollControl()}});
+ for(const kind of ['pointerdown','scroll'])window.addEventListener(kind,hideTip,{capture:true,passive:true});
  window.addEventListener('pointerup',()=>{setTimeout(()=>{drag=null;applyPending()},50)});window.addEventListener('pointercancel',()=>{if(touchTrack)touchTrack.moved=true;drag=null;hideTip();schedulePending()});
  showProvenance();defaultDetail();
  $('pinLabels').onclick=togglePin;sc.addEventListener('click',ev=>{if(Date.now()<suppressClickUntil){ev.stopPropagation();return}if(!pinned||ev.detail===0)return;const x=ev.clientX-sc.getBoundingClientRect().left;if(x>=0&&x<layout.L){ev.stopPropagation()}},true);
