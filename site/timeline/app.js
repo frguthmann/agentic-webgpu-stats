@@ -1,24 +1,24 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const NS='http://www.w3.org/2000/svg',COL={a:'#52d6a5',w:'#f2b848',e:'#435363',u:'#b66ed9'};
+const NS='http://www.w3.org/2000/svg',COL={w:'#d99a1c',e:'#2b3846',u:'#b66ed9'};
 let lang='en';
 const T=(en,fr)=>lang==='fr'?fr:en, dec=n=>String(n).replace('.',lang==='fr'?',':'.');
-let roles,abbrev,labels;
+let labels;
 function translatedLabels(){
- roles=lang==='fr'?['Implémenteur 1','Implémenteur 2','Planificateur','Revue de spécification','Revue des règles','Sauvegarde Git','Implémenteur 3','Gate distant']:['Implementer 1','Implementer 2','Planner','Spec review','Rule review','Git merge','Implementer 3','Remote gate'];
- abbrev=lang==='fr'?['Impl. 1','Impl. 2','Planif.','Rev. spéc.','Rev. règles','Git','Impl. 3','Gate ext.']:['Impl. 1','Impl. 2','Planner','Spec','Rules','Git','Impl. 3','Gate'];
  labels=lang==='fr'?{fix:'Correction',write:'Implémentation',planner:'Planification',spec:'Revue spéc.',rule:'Revue règles',merge:'Merge',gate:'Gate complet'}:{fix:'Fix',write:'Implementation',planner:'Planning',spec:'Spec review',rule:'Rule review',merge:'Merge',gate:'Full gate'};
 }
 translatedLabels();
-// One row for each agent. Rows 1 to 8 keep the bench numbers of the feed (8 is the gate); the loop has more agents than
-// benches since 25 December 2026, so the rows from 11 on exist only on this page. A row has the coverage and the causes of its bench.
-const ROWS={write:[1,2,7],fix:[11,12,13],planner:[3],spec:[4,14],rule:[5,15],merge:[6],gate:[8]};
-const ROW_BENCH={11:1,12:1,13:1,14:4,15:5};
-const ROW_ORDER=[1,2,7,11,12,13,3,4,14,5,15,6];
+// The color of a block says what the agent does. These colors and the launch color stay apart for color-blind readers
+// too, so check them again before you change one (unknown time is hatched for that reason).
+const TASK_COLORS={write:'#52d6a5',fix:'#d94f6a',review:'#4a90f0',planner:'#f4f1c9',machine:'#8fa3b5'};
+const taskOf=r=>({spec:'review',rule:'review',merge:'machine',gate:'machine'}[r.role]||r.role);
+const colorOf=(r,k)=>k==='w'?COL.w:TASK_COLORS[taskOf(r)];
+const UNKNOWN_FILL='repeating-linear-gradient(135deg,#b66ed9 0 3px,#6d4a86 3px 6px)';
+// One row for each agent the loop can run at the same time, then Git (6) and the gate (8), which need no agent.
+const AGENT_ROWS=[11,12,13,14,15,16];
+const isAgent=i=>i>10;
 function rowTexts(i){
- const extra=lang==='fr'?{11:['Correcteur 1','Corr. 1'],12:['Correcteur 2','Corr. 2'],13:['Correcteur 3','Corr. 3'],4:['Revue de spécification 1','Spéc. 1'],14:['Revue de spécification 2','Spéc. 2'],5:['Revue des règles 1','Règles 1'],15:['Revue des règles 2','Règles 2']}:
-  {11:['Fixer 1','Fixer 1'],12:['Fixer 2','Fixer 2'],13:['Fixer 3','Fixer 3'],4:['Spec review 1','Spec 1'],14:['Spec review 2','Spec 2'],5:['Rule review 1','Rules 1'],15:['Rule review 2','Rules 2']};
- return extra[i]||[roles[i-1],abbrev[i-1]]
+ return isAgent(i)?['Agent '+(i-10),'Agent '+(i-10)]:i===6?[T('Git merge','Merge Git'),'Git']:[T('Remote gate','Gate distant'),T('Gate','Gate ext.')]
 }
 const rowName=i=>rowTexts(i)[0];
 const edgeLabel=e=>({
@@ -63,9 +63,8 @@ function maxTimeZoom(viewport=sc.clientWidth||810){
  const {L,R,base}=chartWidth(viewport);
  return Math.max(1,Math.min(128,(MAX_CHART_WIDTH-L-R)/base))
 }
-const realRows=()=>ROW_ORDER.filter(i=>i===7?D.bench7Since!==undefined:!ROW_BENCH[i]||D.runsByRow[i].length>0);
-const shownRows=()=>$('gate').checked?[...realRows(),8]:realRows();
-function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?40:46,lanes=shownRows(),H=top+row*(lanes.length+1)+34+(lanes.includes(8)?52:0);return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
+const shownRows=()=>[...AGENT_ROWS,6,...($('gate').checked?[8]:[])];
+function computeLayout(){const {viewport,small,L,R,base}=chartWidth();timeZoom=clamp(timeZoom,1,maxTimeZoom(viewport));let P=base*timeZoom,top=46,row=small?45:50,lanes=shownRows(),H=top+row*(lanes.length+1)+34+(lanes.includes(8)?52:0);return {viewport,L,R,P,W:L+P+R,H,top,row,lanes}}
 function timeX(t){return layout.L+(t-start)/(end-start)*layout.P}
 function timeAtX(x){return clamp(start+(x-layout.L)/layout.P*(end-start),start,end)}
 function resetView(){
@@ -87,14 +86,13 @@ function intervalsMinus(a,b,items){
  let out=[],x=a,lo=0,hi=items.length;while(lo<hi){const mid=(lo+hi)>>1;if(items[mid].end<=a)lo=mid+1;else hi=mid}for(let j=lo;j<items.length;j++){let u=items[j];if(u.end<=x)continue;if(u.start>=b)break;if(u.start>x)out.push([x,Math.min(u.start,b)]);x=Math.max(x,u.end);if(x>=b)break}
  if(x<b)out.push([x,b]);return out;
 }
-// Gives each run a row of its own kind: the one of its bench when it is free, else the first free one. When a kind has
-// more agents than rows, the runs that overlap share the height of a row.
+// The journal does not name the agents: each run takes the first row that is free. Agent 6 therefore works only while
+// the five others do. Runs beyond the last row would share the height of a row.
 function assignRows(runs){
  const rowOf=new Map(),until={};
  for(const r of [...runs].sort((a,b)=>a.takenAt-b.takenAt)){
-  const rows=ROWS[r.role],own=rows[Math.max(0,[1,2,7].indexOf(r.bench))]??rows[0];
-  const free=[own,...rows].find(i=>(until[i]??0)<=r.takenAt)??own;
-  rowOf.set(r.key,free);until[free]=Math.max(until[free]??0,r.end)
+  const row=r.role==='gate'?8:r.role==='merge'?6:AGENT_ROWS.find(i=>(until[i]??0)<=r.takenAt)??AGENT_ROWS.at(-1);
+  rowOf.set(r.key,row);until[row]=Math.max(until[row]??0,r.end)
  }
  return rowOf
 }
@@ -120,15 +118,26 @@ function metricsOf(runs,gaps,from,to){
  for(let x of gaps)u+=clip(x.start,x.end,from,to);
  return {a,w,u,e:Math.max(0,to-from-a-w-u)}
 }
+/** What the agents did between two times: work by task, launches, free and unknown time, all added up. */
+function agentTotals(from=start,to=end){
+ const tasks={write:0,fix:0,review:0,planner:0},rows=AGENT_ROWS.map(i=>metrics(i,from,to)),sum=k=>rows.reduce((n,m)=>n+m[k],0);
+ for(const i of AGENT_ROWS)for(const r of series(i))if(r.end>from&&r.takenAt<to)for(const [a,b,k] of partsFor(r))if(k==='a')tasks[taskOf(r)]+=clip(a,b,from,to);
+ const a=sum('a'),u=sum('u'),known=AGENT_ROWS.length*(to-from)-u;
+ return {tasks,a,w:sum('w'),e:sum('e'),u,known}
+}
 function stateSummary(){
- const rows=realRows().filter(i=>i!==6).map(i=>metrics(i)),a=rows.reduce((n,m)=>n+m.a,0),w=rows.reduce((n,m)=>n+m.w,0);
- const unknown=metrics(3).u,known=end-start-unknown;
- $('activeTotal').textContent=dur(a);$('waitTotal').textContent=dur(w);$('unknownTotal').textContent=dur(unknown);
- $('util').textContent=known<60000?'—':dec((a/known).toFixed(1));
+ const t=agentTotals(),count=AGENT_ROWS.length,some=t.known>=60000;
+ $('util').textContent=some?dec((100*t.a/t.known).toFixed(0))+' %':'—';
+ $('atWork').textContent=some?dec((count*t.a/t.known).toFixed(1))+T(' of ',' sur ')+count:'—';
+ $('activeTotal').textContent=dur(t.a);$('waitTotal').textContent=dur(t.w);$('unknownTotal').textContent=dur(D.silent.reduce((n,u)=>n+clip(u.start,u.end),0));
+ const all=count*(end-start);
+ for(const [k,v] of Object.entries({...t.tasks,launch:t.w,free:t.e,unknown:t.u}))$('share-'+k).textContent=dec((100*v/all).toFixed(0))+' %';
  let tbody=$('metrics');tbody.replaceChildren();let ms=end-start;
- for(let i of shownRows()){let m=metrics(i);
+ for(let i of shownRows()){let m=metrics(i),tasks={};
+  for(const r of series(i))if(r.end>start&&r.takenAt<end)for(const [a,b,k] of partsFor(r))if(k==='a')tasks[taskOf(r)]=(tasks[taskOf(r)]||0)+clip(a,b);
+  const split=[...Object.keys(TASK_COLORS).map(k=>[tasks[k]||0,TASK_COLORS[k]]),[m.w,COL.w],[m.e,COL.e],[m.u,UNKNOWN_FILL]];
   let tr=document.createElement('tr');let cells=[rowName(i),null,dur(m.a),dur(m.w),dur(m.e),dur(m.u),dec((100*m.a/ms).toFixed(1))+' %'];
-  cells.forEach((v,j)=>{let td=document.createElement('td');if(j===1){const bar=document.createElement('div');bar.className='meter';for(let k of ['a','w','e','u']){let el=document.createElement('i');el.style.width=(100*m[k]/ms)+'%';el.style.background=COL[k];bar.append(el)}td.append(bar)}else td.textContent=v;tr.append(td)});tbody.append(tr)
+  cells.forEach((v,j)=>{let td=document.createElement('td');if(j===1){const bar=document.createElement('div');bar.className='meter';for(const [t,color] of split){if(!t)continue;let el=document.createElement('i');el.style.width=(100*t/ms)+'%';el.style.background=color;bar.append(el)}td.append(bar)}else td.textContent=v;tr.append(td)});tbody.append(tr)
  }
  showInsights();showGates()
 }
@@ -244,25 +253,27 @@ function drawGateLoad(y){
  path.append(node('title',{},T('PRs being tested (including failed attempts); purple gaps: unknown','PR en cours de test (échecs inclus) ; pointillés violets : inconnu')));
  return peak;
 }
+const stateName=(r,k)=>labels[r.role]+(k==='w'?T(' · launch',' · lancement'):'');
 function render(){
   if(pinchGesture)return; // Preserve original TouchEvent target until fingers lift.
   svg.removeAttribute('preserveAspectRatio');
   layout=computeLayout();sync();stateSummary();svg.replaceChildren();visibleLabels.length=0;
   const {W,L,P,H,top,row,lanes}=layout,Y=i=>top+(i===0?0:lanes.indexOf(i)+1)*row+5,barH=Math.min(34,row-6);
   svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.style.width=W+'px';svg.style.height=H+'px';svg.style.aspectRatio='auto';
-  append('title',{id:'graphTitle'},T('Timeline from ','Frise des postes de ')+fmt(start)+' – '+fmt(end));
+  append('title',{id:'graphTitle'},T('Timeline from ','Frise des agents de ')+fmt(start)+' – '+fmt(end));
   let defs=append('defs'),marker=node('marker',{id:'head',markerWidth:6,markerHeight:6,refX:4,refY:3,orient:'auto',markerUnits:'strokeWidth'});marker.append(node('path',{d:'M0 0 L6 3 L0 6 Z',fill:'#8ad6f1'}));defs.append(marker);
+  const hatch=node('pattern',{id:'unknownFill',width:8,height:8,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'});hatch.append(node('rect',{width:8,height:8,fill:'#6d4a86'}),node('rect',{width:4,height:8,fill:COL.u}));defs.append(hatch);
   const longPeriod=end-start>DAY,tickOptions=[1000,2000,5000,10000,15000,30000,60000,120000,300000,600000,900000,1800000,HOUR,2*HOUR,3*HOUR,6*HOUR,12*HOUR,DAY,2*DAY,3*DAY,7*DAY];
   const step=tickOptions.find(t=>(end-start)/t<=Math.max(2,Math.min(450,P/(longPeriod?112:76))))||WEEK;
   const tickLabel=t=>longPeriod?formatter(step<DAY?'day-clock':'weekday',{day:'2-digit',month:'2-digit',...(step<DAY?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{weekday:'short'})}).format(t):step<60000?fmtClock(t):short(t);
-  append('rect',{x:0,y:0,width:W,height:H,fill:'#111a24'});append('text',{x:8,y:25,class:'trackheader'},T('BENCHES','POSTES'));
+  append('rect',{x:0,y:0,width:W,height:H,fill:'#111a24'});append('text',{x:8,y:25,class:'trackheader'},'AGENTS');
   for(let t=Math.ceil(start/step)*step;t<=end;t+=step){let x=timeX(t);append('line',{x1:x,y1:36,x2:x,y2:H-20,stroke:'#354351','stroke-dasharray':'3 5'});append('text',{x,y:29,'text-anchor':x>W-50?'end':'middle',class:'axis'},tickLabel(t))}
-  for(const i of lanes){let y=Y(i);append('rect',{x:0,y:y-5,width:W,height:row,fill:lanes.indexOf(i)%2?'#192430':'#151f29','fill-opacity':.6});drawLabel(svg,i,y);let bg=append('rect',{x:L,y:y+1,width:P,height:barH,rx:4,fill:COL.e,class:'empty',tabindex:'0','aria-label':rowName(i)+' · '+T('empty','vide')});bg.addEventListener('click',ev=>{if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();selectEmpty(i,pointTime(ev))})}
+  for(const i of lanes){let y=Y(i);append('rect',{x:0,y:y-5,width:W,height:row,fill:lanes.indexOf(i)%2?'#192430':'#151f29','fill-opacity':.6});drawLabel(svg,i,y);let bg=append('rect',{x:L,y:y+1,width:P,height:barH,rx:4,fill:COL.e,class:'empty',tabindex:'0','aria-label':rowName(i)+' · '+T('free','libre')});bg.addEventListener('click',ev=>{if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();selectEmpty(i,pointTime(ev))})}
   for(let t=Math.ceil(start/step)*step;t<=end;t+=step){let x=timeX(t);append('line',{x1:x,y1:top,x2:x,y2:H-30,stroke:'#9baabc','stroke-opacity':.16,'pointer-events':'none'})}
   drawInsights(Y,barH,lanes,W,row);
   for(const i of lanes)for(let u of unknownFor(i)){
    const a=Math.max(start,u.start),b=Math.min(end,u.end);if(b<=a)continue;
-   const hit=append('rect',{x:timeX(a),y:Y(i)+1,width:Math.max(1,timeX(b)-timeX(a)),height:barH,rx:2,fill:COL.u,class:'unknown',tabindex:'0',role:'button','aria-label':rowName(i)+' · '+T('Unknown coverage','Couverture inconnue')+' '+fmt(a)+'–'+fmt(b)});
+   const hit=append('rect',{x:timeX(a),y:Y(i)+1,width:Math.max(1,timeX(b)-timeX(a)),height:barH,rx:2,fill:'url(#unknownFill)',class:'unknown',tabindex:'0',role:'button','aria-label':rowName(i)+' · '+T('Unknown coverage','Couverture inconnue')+' '+fmt(a)+'–'+fmt(b)});
    hit.append(node('title',{},T('No journal coverage','Pas de couverture du journal')+' · '+dur(b-a)));
    hit.addEventListener('click',ev=>{if(!drag?.moved&&Date.now()>=suppressClickUntil){ev.stopPropagation();selectUnknown(i,pointTime(ev))}});
    hit.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();selectUnknown(i,a)}});
@@ -280,13 +291,13 @@ function render(){
     const track=D.tracks.get(r.key),barY=Y(i)+1+track.at*barH/track.of,runH=barH/track.of-(track.of>1?1:0);
     for(let [a,b,k] of parts){
       let l=Math.max(a,start),h=Math.min(b,end);if(h<=l)continue;
-      let x=timeX(l),width=Math.max(1,timeX(h)-x),state=k==='a'?T('Active','Actif'):T('Waiting for launch','Attente de lancement');
+      let x=timeX(l),width=Math.max(1,timeX(h)-x),state=stateName(r,k),color=colorOf(r,k);
       let dim=pipeline&&!pipelineMatches(r),sel=selected?.key===r.key&&selected?.state===k,klass='bar'+(dim?' dimmed':pipeline?' pipeline':'');
       if(dense&&width<8&&(!pipeline||dim)){
-       const key=i+'|'+k+'|'+(dim?1:0),group=compactGroups.get(key)||{i,k,dim,paths:[]};
+       const key=i+'|'+color+'|'+(dim?1:0),group=compactGroups.get(key)||{i,color,dim,paths:[]};
        const right=timeX(h);group.paths.push('M'+x+' '+barY+' L'+right+' '+barY+' L'+right+' '+(barY+runH)+' L'+x+' '+(barY+runH)+' Z');compactGroups.set(key,group);continue
       }
-      let rect=append('rect',{x,y:barY,width,height:runH,rx:Math.min(3,width/2),fill:COL[k],class:klass,stroke:sel?'#fff':(r.result==='failed'?'#ff8088':'#203847'),'stroke-width':sel?2:1,tabindex:'0',role:'button','aria-label':state+' '+runName(r)+' '+fmt(a)+' — '+fmt(b),'data-run':r.key,'data-state':k,'aria-pressed':String(!!sel),'data-pipeline':pipelineKey(r)});
+      let rect=append('rect',{x,y:barY,width,height:runH,rx:Math.min(3,width/2),fill:color,class:klass,stroke:sel?'#fff':(r.result==='failed'?'#ff8088':'#203847'),'stroke-width':sel?2:1,tabindex:'0',role:'button','aria-label':state+' '+runName(r)+' '+fmt(a)+' — '+fmt(b),'data-run':r.key,'data-state':k,'aria-pressed':String(!!sel),'data-pipeline':pipelineKey(r)});
       rect.append(node('title',{},state+' · '+runName(r)+' · '+dur(b-a)));
       rect.addEventListener('click',ev=>{if(!drag?.moved&&Date.now()>=suppressClickUntil){ev.stopPropagation();activateRun(r,k,a,b)}});
       rect.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();if(!ev.repeat)activateRun(r,k,a,b,true)}});
@@ -296,10 +307,10 @@ function render(){
     }
   }
   for(const g of compactGroups.values()){
-   const p=append('path',{d:g.paths.join(' '),fill:COL[g.k],opacity:g.dim?.23:1,class:'compact-block','aria-label':rowName(g.i)+' · '+T('Compact recorded blocks','Blocs enregistrés regroupés')});
+   const p=append('path',{d:g.paths.join(' '),fill:g.color,opacity:g.dim?.23:1,class:'compact-block','aria-label':rowName(g.i)+' · '+T('Compact recorded blocks','Blocs enregistrés regroupés')});
    p.addEventListener('click',ev=>{
     if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();const t=pointTime(ev);
-    for(const r of series(g.i)){const part=partsFor(r).find(([a,b,k])=>k===g.k&&a<=t&&t<b);if(part){activateRun(r,g.k,part[0],part[1]);return}}
+    for(const r of series(g.i)){const part=partsFor(r).find(([a,b,k])=>colorOf(r,k)===g.color&&a<=t&&t<b);if(part){activateRun(r,part[2],part[0],part[1]);return}}
     selectEmpty(g.i,t)
    })
   }
@@ -320,7 +331,7 @@ function render(){
   $('gateLoadNote').hidden=gateLoadPeak===null;
   if(cursor!==null&&cursor>=start&&cursor<=end){let x=timeX(cursor);append('line',{x1:x,y1:38,x2:x,y2:H-16,stroke:'#fff','stroke-width':1.4,'stroke-dasharray':'5 3','pointer-events':'none'});append('text',{x:clamp(x,L+45,W-50),y:H-7,'text-anchor':'middle',class:'axis'},fmt(cursor))}
   append('line',{x1:L,y1:36,x2:L,y2:H-24,stroke:'#708799','stroke-width':1});
-  overlay.setAttribute('viewBox','0 0 '+L+' '+H);overlay.replaceChildren();overlay.append(node('rect',{x:0,y:0,width:L,height:H,fill:'#111a24'}),node('text',{x:8,y:25,class:'trackheader'},T('BENCHES','POSTES')));drawHisLabel(overlay,Y(0),L,row);for(const i of lanes){let y=Y(i);overlay.append(node('rect',{x:0,y:y-5,width:L,height:row,fill:lanes.indexOf(i)%2?'#192430':'#151f29'}));drawLabel(overlay,i,y)}
+  overlay.setAttribute('viewBox','0 0 '+L+' '+H);overlay.replaceChildren();overlay.append(node('rect',{x:0,y:0,width:L,height:H,fill:'#111a24'}),node('text',{x:8,y:25,class:'trackheader'},'AGENTS'));drawHisLabel(overlay,Y(0),L,row);for(const i of lanes){let y=Y(i);overlay.append(node('rect',{x:0,y:y-5,width:L,height:row,fill:lanes.indexOf(i)%2?'#192430':'#151f29'}));drawLabel(overlay,i,y)}
   if(gateLoadPeak!==null){overlay.append(node('rect',{x:0,y:gateLoadY,width:L,height:52,fill:'#14222e'}));drawGateLoadLabel(overlay,gateLoadY,gateLoadPeak)}
   syncOverlay();updateScrollControl()
 }
@@ -343,8 +354,8 @@ function activateRun(r,k,a,b,keyboard=false){
  if(keyboard){const target=Array.from(svg.children).find(n=>svgGeometry.get(n)?.attrs?.['data-run']===r.key&&svgGeometry.get(n)?.attrs?.['data-state']===k);target?.focus?.({preventScroll:true})}
 }
 function selectRun(r,k,a,b){
- inspection={kind:'run',at:a};cursor=clamp(a,start,end);selected={key:r.key,state:k};selectedEdge=null;pipeline=pipeline&&hasPipeline(r,pipeline)?pipeline:pipelineKey(r);let body=$('detailBody');body.replaceChildren(el('p',(k==='a'?T('Active','Actif'):T('Waiting for launch','Attente de lancement'))+' · '+labels[r.role]+' · '+runName(r)));
- let dl=el('dl');addDL(dl,'Pipeline',runName({pipeline}));addPipelineLinks(dl,{pipeline});if(r.pipeline!==pipeline)addPipelineLinks(dl,r,T('Grouped gate · ','Gate groupé · '));for(let alias of r.relatedPipelines||[]){if(alias===pipeline)continue;const info=D.pipelines.find(p=>p.alias===alias);if(info)addPipelineLinks(dl,{pipeline:alias},T('Grouped gate · ','Gate groupé · '))}addDL(dl,T('Bench','Poste'),rowName(slot(r)));addDL(dl,T('Duration','Durée'),dur(b-a));addDL(dl,T('Start','Début'),fmt(a));addDL(dl,T('End','Fin'),fmt(b)+(r.open?T(' (cutoff)',' (coupure)'):''));addDL(dl,T('Outcome','Résultat'),resultLabel(r));if(whyLabel(r))addDL(dl,T('Reason','Raison'),whyLabel(r));
+ inspection={kind:'run',at:a};cursor=clamp(a,start,end);selected={key:r.key,state:k};selectedEdge=null;pipeline=pipeline&&hasPipeline(r,pipeline)?pipeline:pipelineKey(r);let body=$('detailBody');body.replaceChildren(el('p',stateName(r,k)+' · '+runName(r)));
+ let dl=el('dl');addDL(dl,'Pipeline',runName({pipeline}));addPipelineLinks(dl,{pipeline});if(r.pipeline!==pipeline)addPipelineLinks(dl,r,T('Grouped gate · ','Gate groupé · '));for(let alias of r.relatedPipelines||[]){if(alias===pipeline)continue;const info=D.pipelines.find(p=>p.alias===alias);if(info)addPipelineLinks(dl,{pipeline:alias},T('Grouped gate · ','Gate groupé · '))}addDL(dl,T('Row','Ligne'),rowName(slot(r)));addDL(dl,T('Duration','Durée'),dur(b-a));addDL(dl,T('Start','Début'),fmt(a));addDL(dl,T('End','Fin'),fmt(b)+(r.open?T(' (cutoff)',' (coupure)'):''));addDL(dl,T('Outcome','Résultat'),resultLabel(r));if(whyLabel(r))addDL(dl,T('Reason','Raison'),whyLabel(r));
  for(let e of allEdges().filter(e=>e.from===r.key||e.to===r.key))addDL(dl,e.to===r.key?T('Follows','Suit'):T('Precedes','Précède'),edgeLabel(e));body.append(dl);body.append(el('p',T('Only identifiers and links are shared; timings from the historical event journal are rounded to the second. GitHub may require sign-in.','Seuls les identifiants et les liens sont partagés ; les horodatages du journal historique sont arrondis à la seconde. GitHub peut demander une connexion.')));showObservation(cursor);render()
 }
 function selectDependency(e,a,b,modal=true){
@@ -354,7 +365,7 @@ function selectDependency(e,a,b,modal=true){
 }
 function selectPipeline(key){inspection=key?{kind:'pipeline'}:null;if(!key)cursor=end;pipeline=key||null;selected=null;selectedEdge=null;if(!pipeline){defaultDetail();render();return}
  let runs=D.runs.filter(pipelineMatches).sort((a,b)=>a.takenAt-b.takenAt);let body=$('detailBody');body.replaceChildren(el('p','Pipeline '+runName({pipeline})+' · '+runs.length+' '+T('recorded events','événements enregistrés')));let dl=el('dl');if(runs.length)addPipelineLinks(dl,{pipeline});for(let r of runs)addDL(dl,labels[r.role],fmt(r.takenAt)+' — '+fmt(r.end)+' · '+resultLabel(r));body.append(dl);render()}
-function selectEmpty(i,t){if(unknownFor(i).some(u=>u.start<=t&&t<u.end)){selectUnknown(i,t);return}inspection={kind:'empty',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;let body=$('detailBody');body.replaceChildren(el('p',rowName(i)+' · '+T('Empty at ','Vide à ')+fmt(t)),emptyDetail(i,t));showObservation(t);render()}
+function selectEmpty(i,t){if(unknownFor(i).some(u=>u.start<=t&&t<u.end)){selectUnknown(i,t);return}inspection={kind:'empty',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;let body=$('detailBody');body.replaceChildren(el('p',rowName(i)+' · '+T('Free at ','Libre à ')+fmt(t)),emptyDetail(i,t));showObservation(t);render()}
 function selectUnknown(i,t){inspection={kind:'unknown',bench:i,at:t};pipeline=null;selected=null;selectedEdge=null;cursor=t;
  $('detailBody').replaceChildren(el('p',rowName(i)+' · '+T('Unknown at ','Inconnu à ')+fmt(t)),el('p',T('No reliable journal coverage for this interval; activity, waiting or idle cannot be determined.','Aucune couverture fiable du journal sur cet intervalle ; activité, attente et inactivité indéterminables.')));showObservation(t);render()
 }
@@ -457,7 +468,7 @@ function finishPinch(ev){
  schedulePending()
 }
 function syncOverlay(){overlay.toggleAttribute('hidden',!pinned);if(layout){overlay.style.width=layout.L+'px';overlay.style.height=layout.H+'px'}}
-function togglePin(){pinned=!pinned;const button=$('pinLabels');button.setAttribute('aria-pressed',String(pinned));button.setAttribute('aria-label',pinned?T('Unpin benches','Désépingler la colonne des postes'):T('Pin benches','Épingler la colonne des postes'));button.textContent=pinned?T('Benches pinned','Postes épinglés'):T('Pin benches','Épingler les postes');syncOverlay();updateScrollControl()}
+function togglePin(){pinned=!pinned;const button=$('pinLabels');button.setAttribute('aria-pressed',String(pinned));button.setAttribute('aria-label',pinned?T('Unpin agents','Désépingler la colonne des agents'):T('Pin agents','Épingler la colonne des agents'));button.textContent=pinned?T('Agents pinned','Agents épinglés'):T('Pin agents','Épingler les agents');syncOverlay();updateScrollControl()}
 function updateScrollControl(){
  const slider=$('scrollPosition'),max=scrollMax();slider.max=Math.round(max);slider.value=Math.round(sc.scrollLeft);$('scrollControl').classList.toggle('visible',max>1);$('scrollPercent').textContent=(max?Math.round(100*sc.scrollLeft/max):0)+' %';
  if(!layout)return;const [a,b]=visibleWindow(),per100=(end-start)/layout.P*100;updateVisibleLabels(a,b);
@@ -520,6 +531,12 @@ function validateFeed(d){
 function joined(gaps){
  const merged=[];for(const u of gaps.sort((a,b)=>a.start-b.start)){const last=merged.at(-1);if(last&&u.start<=last.end)last.end=Math.max(last.end,u.end);else merged.push({...u})}return merged
 }
+/** The parts that two sorted lists of gaps have in common. */
+function common(a,b){
+ const out=[];let j=0;
+ for(const u of a){while(j<b.length&&b[j].end<=u.start)j++;for(let n=j;n<b.length&&b[n].start<u.end;n++)out.push({start:Math.max(u.start,b[n].start),end:Math.min(u.end,b[n].end)})}
+ return out
+}
 function prepareData(d,withInsights=true){
  const unknownByBench=Array.from({length:9},()=>[]);
  const unknown=(d.unknown||[]).map(u=>d.bench7Since===undefined&&u.bench===7?{...u,bench:8}:u);
@@ -528,16 +545,16 @@ function prepareData(d,withInsights=true){
   unknownByBench[i]=joined(unknownByBench[i])
  }
  const pipelinesByAlias=new Map(d.pipelines.map(p=>[p.alias,p])),runsByBench=Array.from({length:9},()=>[]);
- const runs=[...d.runs].sort((a,b)=>a.takenAt-b.takenAt),rowOf=assignRows(runs),runsByRow=Array.from({length:16},()=>[]);
+ const runs=[...d.runs].sort((a,b)=>a.takenAt-b.takenAt),rowOf=assignRows(runs),runsByRow=Array.from({length:17},()=>[]);
  for(const r of runs){runsByBench[r.role==='gate'?8:r.bench].push(r);runsByRow[rowOf.get(r.key)].push(r)}
- // A gap is known only where its bench was free. In a row where an agent was at work, the gap stays unknown.
+ // A gap of the journal says nothing about an agent at work. A free agent stays known where the insights explain a free bench.
+ const silent=joined(unknown.filter(u=>u.bench===3).map(({start,end})=>({start,end}))),nothingKnown=[1,2,3,4,5].map(i=>unknownByBench[i]).reduce(common);
  const unknownByRow=runsByRow.map((mine,i)=>{
-  const bench=ROW_BENCH[i]??i,all=[...(unknownByBench[bench]||[])];
-  for(const u of unknown)if(u.bench===(i===8?8:3))for(const r of mine)if(r.takenAt<u.end&&r.end>u.start)all.push({start:Math.max(u.start,r.takenAt),end:Math.min(u.end,r.end)});
-  return joined(all)
+  if(!isAgent(i))return unknownByBench[i]||[];
+  return joined([...nothingKnown.map(u=>({...u})),...common(silent,joined(mine.map(r=>({start:r.takenAt,end:r.end}))))])
  });
  const tracks=new Map(runsByRow.flatMap(runs=>[...assignTracks(runs)]));
- return {...d,unknownByBench,unknownByRow,pipelinesByAlias,runsByBench,runsByRow,rowOf,tracks,observations:[...d.observations].sort((a,b)=>a.at-b.at)}
+ return {...d,unknownByBench,unknownByRow,pipelinesByAlias,runsByBench,runsByRow,rowOf,silent,tracks,observations:[...d.observations].sort((a,b)=>a.at-b.at)}
 }
 function populatePipelines(){
  const sel=$('pipeline');let all=el('option',T('All pipelines','Tous les pipelines'));all.value='';sel.replaceChildren(all);
@@ -653,7 +670,7 @@ function switchLanguage(next){
  for(let n of document.querySelectorAll('[data-fr]')){n.dataset.en??=n.textContent;n.textContent=lang==='fr'?n.dataset.fr:n.dataset.en}
  for(let n of document.querySelectorAll('[data-fr-aria]')){n.dataset.enAria??=n.getAttribute('aria-label');n.setAttribute('aria-label',lang==='fr'?n.dataset.frAria:n.dataset.enAria)}
  $('en').classList.toggle('selected',lang==='en');$('fr').classList.toggle('selected',lang==='fr');$('pipeline').firstChild.textContent=T('All pipelines','Tous les pipelines');
- const button=$('pinLabels');button.textContent=pinned?T('Benches pinned','Postes épinglés'):T('Pin benches','Épingler les postes');button.setAttribute('aria-label',pinned?T('Unpin benches','Désépingler les postes'):T('Pin benches','Épingler les postes'));
+ const button=$('pinLabels');button.textContent=pinned?T('Agents pinned','Agents épinglés'):T('Pin agents','Épingler les agents');button.setAttribute('aria-label',pinned?T('Unpin agents','Désépingler les agents'):T('Pin agents','Épingler les agents'));
  showProvenance();if(pipeline)selectPipeline(pipeline);else defaultDetail();render();showFreshness()
 }
 // The fast projection and the historical hourly Pages file are independent.
