@@ -303,7 +303,7 @@ function render(){
       rect.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();if(!ev.repeat)activateRun(r,k,a,b,true)}});
       rect.addEventListener('pointerenter',ev=>{if(ev.pointerType!=='touch')showTip(ev,state+' · '+runName(r)+'\n'+fmt(a)+' — '+fmt(b)+' · '+dur(b-a))});
       rect.addEventListener('pointermove',ev=>{if(ev.pointerType!=='touch')placeTip(ev)});rect.addEventListener('pointerleave',hideTip);
-      if(width>38&&runH>=12){let p=pipelineInfo(r),txt=width>=110?runName(r):p?.pr?'#'+p.pr:p?.ticket||r.pipeline;append('text',{x:x+width/2,y:barY+runH/2+(track.of>1?4:barH*.09),'text-anchor':'middle','data-base-width':width,class:'barlabel '+(k==='w'?'wait':'')+(dim?' dimmed':'')},txt.length*7+10<=width?txt:'')}
+      if(width>38&&runH>=12){let p=pipelineInfo(r),txt=!p?.pr&&!p?.ticket?labels[r.role]:width>=110?runName(r):p.pr?'#'+p.pr:p.ticket;append('text',{x:x+width/2,y:barY+runH/2+(track.of>1?4:barH*.09),'text-anchor':'middle','data-base-width':width,class:'barlabel '+(k==='w'?'wait':'')+(dim?' dimmed':'')},txt.length*7+10<=width?txt:'')}
     }
   }
   for(const g of compactGroups.values()){
