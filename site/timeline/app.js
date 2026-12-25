@@ -93,7 +93,79 @@ function stateSummary(){
   let tr=document.createElement('tr');let cells=[roles[i-1],null,dur(m.a),dur(m.w),dur(m.e),dur(m.u),dec((100*m.a/ms).toFixed(1))+' %'];
   cells.forEach((v,j)=>{let td=document.createElement('td');if(j===1){const bar=document.createElement('div');bar.className='meter';for(let k of ['a','w','e','u']){let el=document.createElement('i');el.style.width=(100*m[k]/ms)+'%';el.style.background=COL[k];bar.append(el)}td.append(bar)}else td.textContent=v;tr.append(td)});tbody.append(tr)
  }
- showInsights()
+ showInsights();showGates()
+}
+let gateChartState=null,gateSelection=null;
+function gateOutcome(row){
+ if(row.result==='in_progress')return T('Running','En cours');
+ if(row.result==='failed')return T('Failed','Échec');
+ if(row.result==='passed')return row.count===null?T('Passed, count unknown','Validé, nombre inconnu'):T('Passed','Validé');
+ return T('Outcome unknown','Résultat inconnu');
+}
+function showGates(){
+ if(gateChartState?.data===D&&gateChartState.from===start&&gateChartState.to===end&&gateChartState.lang===lang)return;
+ const chart=$('gateChart'),oldScroll=chart.scrollLeft,keepScroll=gateChartState?.from===start&&gateChartState?.to===end;
+ const atRight=oldScroll+chart.clientWidth>=chart.scrollWidth-8;
+ gateChartState={data:D,from:start,to:end,lang};
+ const rows=gateQualifications(D,start,end,INSIGHTS);
+ chart.hidden=rows.length===0;
+ if(!rows.length){
+  $('gateSummary').textContent=T('No gate was recorded in this period.','Aucun gate enregistré dans cette période.');
+  chart.replaceChildren();$('gateInfo').replaceChildren();gateSelection=null;return;
+ }
+ const passes=rows.filter(r=>r.result==='passed'),known=passes.filter(r=>r.count!==null);
+ const unique=new Set(known.flatMap(r=>r.prs)).size,validated=known.reduce((n,r)=>n+r.count,0);
+ const failures=rows.filter(r=>r.result==='failed').length;
+ const uncounted=rows.length-known.length-failures;
+ const confirmedMerges=new Set(passes.flatMap(r=>r.merged)).size;
+ const linked=confirmedMerges?T(` · ${confirmedMerges} linked merges`,` · ${confirmedMerges} merges reliés`):'';
+ const average=known.length?T(
+  ' · '+dec((validated/known.length).toFixed(2))+' PRs / counted pass',
+  ' · '+dec((validated/known.length).toFixed(2))+' PR / gate vert compté'):'';
+
+ $('gateSummary').textContent=T(
+  `${known.length} passed with known counts · ${validated} PR qualifications (${unique} distinct PRs) · ${failures} failed · ${uncounted} open or unknown`,
+  `${known.length} gates verts avec décompte · ${validated} validations de PR (${unique} PR distinctes) · ${failures} échecs · ${uncounted} en cours ou inconnus`)+average+linked;
+ const peak=Math.max(1,...known.map(r=>r.count));
+ const focusKey=document.activeElement?.dataset.gateKey;
+ const choose=row=>{
+  gateSelection=row.key;
+  for(const b of chart.children)b.setAttribute('aria-pressed',String(b.dataset.gateKey===row.key));
+  const info=$('gateInfo');
+  const summary=el('p',fmtDate(row.at)+' · '+gateOutcome(row)+(row.count===null?'':T(` · ${row.count} PRs qualified`,` · ${row.count} PR validées`)));
+  info.replaceChildren(summary);
+  if(row.merged.length)info.append(el('p',T('Merges linked by the journal: ','Merges reliés par le journal : ')+row.merged.map(pr=>'#'+pr).join(', ')));
+  if(row.prs.length){
+   const links=el('p',row.result==='passed'?T('Included: ','Incluses : '):T('Attempted: ','Tentées : '));
+   for(const pr of row.prs){
+    const link=el('a','#'+pr);link.href=prURL(pr);link.target='_blank';link.rel='noopener noreferrer';
+    if(row.repeated.includes(pr))link.append(T(' (repeat)',' (déjà validée)'));
+    links.append(link);
+   }
+   info.append(links);
+  }
+ };
+ const fragment=document.createDocumentFragment();
+ for(const row of rows){
+  const button=el('button');button.type='button';button.className='gate-column';button.dataset.gateKey=row.key;
+  const status=row.result==='failed'?'failed':row.result==='in_progress'?'open':row.count===null?'unknown':'passed';
+  button.classList.add('is-'+status);
+  const number=el('strong',row.count===null?'?':String(row.count)),track=el('span'),fill=el('span');
+  track.className='gate-track';fill.className='gate-fill';
+  if(status==='passed'){
+   const repeated=el('span');repeated.className='gate-repeat';repeated.style.height=(100*row.repeated.length/peak)+'%';
+   fill.style.height=(100*(row.count-row.repeated.length)/peak)+'%';track.append(repeated);
+  }
+  track.append(fill);track.setAttribute('aria-hidden','true');
+  button.append(number,track,el('small',short(row.at)));
+  button.setAttribute('aria-label',fmtDate(row.at)+' · '+gateOutcome(row)+(row.count===null?'':T(` · ${row.count} PRs qualified`,` · ${row.count} PR validées`)));
+  button.onclick=()=>choose(row);fragment.append(button);
+ }
+ chart.replaceChildren(fragment);
+ const retained=rows.find(r=>r.key===gateSelection);
+ choose(retained||rows.at(-1));
+ if(keepScroll&&!atRight)chart.scrollLeft=oldScroll;else chart.scrollLeft=chart.scrollWidth;
+ if(focusKey)[...chart.children].find(b=>b.dataset.gateKey===focusKey)?.focus({preventScroll:true});
 }
 // Lane labels describe the chart viewport, not the entire selected period.
 // Track both copies so scroll and pinch previews update in place (without rebuilding SVG).

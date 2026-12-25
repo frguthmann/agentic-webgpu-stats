@@ -47,8 +47,8 @@ console.log('Fast/hourly feed fixtures passed (newest observation, strict schema
 // adapter. No network or browser dependency is needed for the feed workflow.
 const page=readFileSync('site/timeline/index.html','utf8');
 class Element {
-  constructor(tag='div'){this.tag=tag;this.children=[];this.style={};this.attributes={};this.textContent='';this.value='';this.checked=false;this.open=false;this.events=new Map();const classes=new Set();this.classList={toggle:(k,on)=>on?classes.add(k):classes.delete(k),contains:k=>classes.has(k),add:k=>classes.add(k),remove:k=>classes.delete(k)}}
-  append(...children){for(const node of children){if(typeof node==='string'){this.textContent+=node;continue}node.parent=this;this.children.push(node)}}
+  constructor(tag='div'){this.tag=tag;this.dataset={};this.children=[];this.style={};this.attributes={};this.textContent='';this.value='';this.checked=false;this.open=false;this.events=new Map();const classes=new Set();this.classList={toggle:(k,on)=>on?classes.add(k):classes.delete(k),contains:k=>classes.has(k),add:k=>classes.add(k),remove:k=>classes.delete(k)}}
+  append(...children){for(const node of children){if(typeof node==='string'){this.textContent+=node;continue}if(node.tag==='fragment'){this.append(...node.children);continue}node.parent=this;this.children.push(node)}}
   replaceChildren(...children){this.children=[];this.append(...children)}
   setAttribute(k,v){this.attributes[k]=String(v)}
   removeAttribute(k){delete this.attributes[k]}
@@ -69,9 +69,10 @@ Object.defineProperties(sc,{
   scrollLeft:{get:()=>scrollLeft,set:n=>{scrollLeft=Math.max(0,Math.min(n,sc.scrollWidth-sc.clientWidth))}},
 });
 let mobile=true;
-const ui={console,document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),visibilityState:'visible'},window:{addEventListener(){},matchMedia:()=>({matches:mobile})}};
+const ui={console,document:{getElementById:id=>ids[id],createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),createDocumentFragment:()=>new Element('fragment'),visibilityState:'visible'},window:{addEventListener(){},matchMedia:()=>({matches:mobile})}};
 runInNewContext(readFileSync('site/timeline/feed.js','utf8'),ui);
 runInNewContext(readFileSync('site/timeline/insights.js','utf8'),ui);
+runInNewContext(readFileSync('site/timeline/gates.js','utf8'),ui);
 // Skip only the automatic fetch; ready() exercises the same UI entry point.
 const app=readFileSync('site/timeline/app.js','utf8').replace(/\nbootTimeline\(\);\s*$/,'');
 runInNewContext(app,ui);
@@ -151,3 +152,54 @@ assert.equal(read('layout.lanes.join(",")'),'1,2,7,3,4,5,6');
 assert.equal(read('visibleLabels.filter(([i])=>i===7).length'),2);
 assert.equal(read('visibleLabels.filter(([i])=>i===8).length'),0);
 console.log('Extended feed, legacy coverage, mobile labels and gate toggle fixtures passed.');
+
+// A real-shaped feed: shared gate, failed retry, exact merged edge and a
+// green requalification. Legacy unknown membership must never show zero.
+const gateRun=(key,at,result,pipeline,relatedPipelines)=>({id:key,key,role:'gate',pipeline,
+  takenAt:now+at-1000,runningAt:now+at-1000,end:now+at,result,
+  ...(relatedPipelines?{relatedPipelines}:{}),...(result==='in_progress'?{open:true}:{})});
+ui.gateFixture={...ui.fixture,end:now+60000,observedThrough:now+60000,
+  pipelines:[
+    {alias:'P01',pr:42,prUrl:'https://github.com/frguthmann/Agentic_WebGPU/pull/42'},
+    {alias:'P02',pr:43,prUrl:'https://github.com/frguthmann/Agentic_WebGPU/pull/43'},
+    {alias:'P03'},
+  ],
+  runs:[
+    gateRun('E01',-7200000,'passed','P01'),
+    gateRun('E02',-5000,'passed','P01',['P02']),
+    gateRun('E03',-4000,'failed','P02'),
+    gateRun('E04',-3000,'passed','P02'),
+    gateRun('E05',-2000,'passed','P03'),
+    gateRun('E06',-1000,'ended','P02'),
+    gateRun('E07',60000,'in_progress','P02'),
+    {id:'E08',key:'E08',role:'merge',bench:6,pipeline:'P02',takenAt:now-4000,runningAt:now-4000,end:now-3900,result:'merged'},
+  ],
+  edges:[{from:'E02',to:'E08',kind:'passed_to_merge'}],unknown:[],
+};
+const gateRows=JSON.parse(read('JSON.stringify(gateQualifications(gateFixture,gateFixture.end-3600000,gateFixture.end))'));
+assert.deepEqual(gateRows.map(r=>r.count),[2,0,1,null,null,null]);
+assert.deepEqual(gateRows[0].repeated,[42],'repeat uses evidence before the selected period');
+assert.deepEqual(gateRows[0].merged,[43],'merge requires an exact observed edge');
+assert.deepEqual(gateRows[2].merged,[],'a repeated pass does not inherit merges');
+read('D=validateFeed(gateFixture);range(D.end-HOUR,D.end,true)');
+assert.equal(ids.gateChart.children.length,6);
+assert.match(ids.gateSummary.textContent,/3 PR qualifications \(2 distinct PRs\).*1\.50 PRs/);
+ids.gateChart.children[0].onclick();
+assert.equal(ids.gateChart.children[0].attributes['aria-pressed'],'true');
+assert.match(ids.gateInfo.children[0].textContent,/2 PRs qualified/);
+assert.match(ids.gateInfo.children[1].textContent,/#43/);
+assert.equal(ids.gateInfo.children[2].children[0].href,'https://github.com/frguthmann/Agentic_WebGPU/pull/42');
+const firstButton=ids.gateChart.children[0];
+ids.zin.onclick();
+assert.equal(ids.gateChart.children[0],firstButton,'zoom does not rebuild or narrow gate chart');
+read('range(D.start,D.end)');
+assert.equal(ids.gateChart.children.length,7);
+console.log('Gate chart fixtures passed (grouping, retries, distinct PRs, validated merge links, unknown/open, range, click and zoom preservation).');
+ui.corroborated={...ui.gateFixture,runs:ui.gateFixture.runs.map(r=>r.role==='merge'?{...r,result:'ended'}:r)};
+ui.gateDetails={generatedAt:new Date(ui.gateFixture.end).toISOString(),
+  pipelines:[{pr:43,state:'merged',end:now-4000}]};
+assert.equal(read('gateQualifications(corroborated,corroborated.start,corroborated.end,gateDetails)[1].merged[0]'),43);
+assert.equal(read('gateQualifications(corroborated,corroborated.start,corroborated.end)[1].merged.length'),0);
+assert.equal(read('gateQualifications(corroborated,corroborated.start,corroborated.end,{...gateDetails,generatedAt:null})[1].merged.length'),0);
+assert.equal(read('gateQualifications(corroborated,corroborated.start,corroborated.end,{...gateDetails,pipelines:[{...gateDetails.pipelines[0],end:corroborated.end}]})[1].merged.length'),0);
+console.log('Merge corroboration fixtures passed (same generation, exact edge and timestamp in run).');
