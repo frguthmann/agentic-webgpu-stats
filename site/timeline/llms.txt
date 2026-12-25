@@ -7,7 +7,7 @@ Read `summary.json` first (about 60 KB): it answers most questions. `../timeline
 ## summary.json
 Dates are ISO 8601 in UTC. Fields that end in `Min` are minutes.
 - `generatedAt`: when the data was read. Older than 3 hours means that the refresh is broken.
-- `periods.last6h`, `periods.last24h`, `periods.all`: totals for each bench.
+- `periods.last6h`, `periods.last24h`, `periods.all`: totals for each bench. A bench can hold several agents at once; that time counts once.
   - `activeMin`: work, from the reported start to the recorded end. `launchMin`: reserved, but the agent had not reported its start. `unknownMin`: a run was open during a gap of more than 10 minutes in the journal.
   - `emptyMin`, `emptyByCauseMin`: no work, by cause (list below).
   - `francoisMin`: time during which at least one PR waited for the owner, François.
@@ -17,7 +17,7 @@ Dates are ISO 8601 in UTC. Fields that end in `Min` are minutes.
 - `tickets`: newest first. `totalMin` = `workMin` + `launchMin` + `francoisMin` + `silentMin` + `otherWaitMin`. `sentBack` counts attempts refused because something else held the files.
 
 ## ../timeline.json
-Times are milliseconds since 1970, UTC. `observedThrough` is the last step of the journal: nothing is known after it.
+Times are milliseconds since 1970, UTC. `observedThrough` is the last step of the journal: nothing is known after it. Runs on the same bench can overlap (writers and fixers are numbered apart, and there can be two reviewers).
 - `runs`: `id`, `role` (write, fix, planner, spec, rule, merge, gate), `bench` 1 to 6 (implementer 1, implementer 2, planner, spec review, rule review, merge), or 7 (implementer 3; only when `bench7Since` exists); a gate has none, `pipeline`, `relatedPipelines` when a gate tests several PRs, `takenAt`, `runningAt`, `end`, `result` (passed, failed, done, merged, ended, in_progress).
 - `pipelines`: `alias` (the `pipeline` of a run), `pr`, `prUrl`, `ticket`. `edges`: handoffs between runs. `unknown`: gaps of more than 10 minutes in the journal, by bench. In historical feeds without `bench7Since`, bench 7 means the remote gate; in extended feeds, bench 8 means the remote gate and bench 7 means implementer 3. `bench7Since` is the first observed reservation of the third implementer in the projected window; before then its coverage is unknown.
 

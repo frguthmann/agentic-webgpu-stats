@@ -49,7 +49,7 @@ function waitKind(reason) {
   if (/^all green; .*guardrail files/.test(reason)) return 'approval';
   if (/^all green; /.test(reason)) return 'check';
   if (/^still failing after/.test(reason)) return 'stuck';
-  if (/blocked: .*(waiting for François|François to approve|owner approv)/i.test(reason)) return 'approval';
+  if (/blocked: .*(waiting for François|François to approve|owner (approv|authoriz|decision))/i.test(reason)) return 'approval';
   return undefined;
 }
 
@@ -117,6 +117,11 @@ export function emptyFrom({ runs, replies, waits, silences, start, now, bench7Si
     let from = bench===7?Math.max(start,bench7Since):start;
     for (const run of [...mine, { takenAt: now, end: now }]) {
       const to = Math.min(run.takenAt, now);
+      // Another agent of this bench was still at work when this run started.
+      if (to <= from) {
+        from = Math.max(from, run.end);
+        continue;
+      }
       const inside = cuts.filter((at) => at > from && at < to);
       const edges = [...new Set([from, ...inside, to])].toSorted((a, b) => a - b);
       for (let i = 1; i < edges.length; i++) {
@@ -305,18 +310,20 @@ function summaryFrom({ runs, waits, empty, silences, pipelines, unknown, extende
       const mine = runs.filter((run) => run.bench === bench);
       // Where the journal has a gap, nobody knows whether an agent works: that time is apart.
       const gaps = unknown.get(bench) ?? [];
-      const hidden = (a, b) => sum(gaps.map((u) => overlap(Math.max(a, from), Math.min(b, to), u.start, u.end)));
-      const known = (a, b) => overlap(a, b, from, to) - hidden(a, b);
-      const spent = (a, b) => minutes(sum(mine.map((run) => known(a(run), b(run)))));
+      const cut = (periods) => periods.map(([a, b]) => [Math.max(a, from), Math.min(b, to)]).filter(([a, b]) => b > a);
+      const hidden = cut(mine.flatMap((run) => gaps.map((u) => [Math.max(u.start, run.takenAt), Math.min(u.end, run.end)])));
+      // Two agents on one bench count once, and work goes before a launch.
+      const working = [...hidden, ...cut(mine.map((run) => [run.runningAt ?? run.end, run.end]))];
+      const taken = [...working, ...cut(mine.map((run) => [run.takenAt, run.runningAt ?? run.end]))];
       const causes = {};
       for (const e of empty)
         if (e.bench === bench) causes[e.cause] = (causes[e.cause] ?? 0) + overlap(from, to, e.from, e.to);
       const why = Object.entries(causes).filter(([, ms]) => ms > 0).toSorted((a, b) => b[1] - a[1]);
       return {
         bench: name,
-        activeMin: spent((r) => r.runningAt ?? r.end, (r) => r.end),
-        launchMin: spent((r) => r.takenAt, (r) => r.runningAt ?? r.end),
-        unknownMin: minutes(sum(mine.map((run) => hidden(run.takenAt, run.end)))),
+        activeMin: minutes(union(working) - union(hidden)),
+        launchMin: minutes(union(taken) - union(working)),
+        unknownMin: minutes(union(hidden)),
         emptyMin: minutes(sum(why.map(([, ms]) => ms))),
         emptyByCauseMin: Object.fromEntries(why.map(([cause, ms]) => [cause, minutes(ms)])),
       };

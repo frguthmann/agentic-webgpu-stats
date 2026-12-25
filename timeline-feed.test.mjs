@@ -234,3 +234,10 @@ assert.equal(loadPath().attributes.d,pathAtZoom,'pan scrolls the shared SVG with
 ids.gate.checked=false;read('render()');
 assert.equal(loadPath(),undefined);assert.equal(ids.gateLoadNote.hidden,true);
 console.log('Gate load fixtures passed (grouped/overlapping membership, failures, waiting, gaps, boundaries, pinned label, pinch and pan, visibility).');
+
+// Two agents on one bench: each block keeps half of the height, and their time counts once.
+ui.sharedBench={...ui.fixture,unknown:[],runs:[[0,4],[1,3],[4,5]].map(([a,b],i)=>({id:'E1'+i,key:'E1'+i,bench:1,role:i===1?'fix':'write',pipeline:'P01',takenAt:origin+a*H,runningAt:origin+(a+.5)*H,end:origin+b*H,result:'done'}))};
+runInNewContext('D=prepareData(sharedBench);start=D.start;end=D.end',ui);
+assert.deepEqual(JSON.parse(JSON.stringify(read('metrics(1)'))),{a:4*H,w:H,u:0,e:3*H});
+assert.deepEqual(JSON.parse(JSON.stringify(read('[...D.tracks]'))),[['E10',{at:0,of:2}],['E11',{at:1,of:2}],['E12',{at:0,of:1}]]);
+console.log('Shared bench UI fixtures passed.');

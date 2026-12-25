@@ -76,9 +76,24 @@ function intervalsMinus(a,b,i){
  let out=[],x=a,items=unknownFor(i),lo=0,hi=items.length;while(lo<hi){const mid=(lo+hi)>>1;if(items[mid].end<=a)lo=mid+1;else hi=mid}for(let j=lo;j<items.length;j++){let u=items[j];if(u.end<=x)continue;if(u.start>=b)break;if(u.start>x)out.push([x,Math.min(u.start,b)]);x=Math.max(x,u.end);if(x>=b)break}
  if(x<b)out.push([x,b]);return out;
 }
+// Runs that overlap on a bench share its height; a run alone keeps all of it.
+function assignTracks(runs){
+ const tracks=new Map();let group=[],free=[],until=-Infinity;
+ const close=()=>{for(const [key,at] of group)tracks.set(key,{at,of:free.length});group=[];free=[]};
+ for(const r of runs){
+  if(r.takenAt>=until)close();
+  let at=free.findIndex(t=>t<=r.takenAt);if(at<0)at=free.length;
+  free[at]=r.end;group.push([r.key,at]);until=Math.max(until,r.end)
+ }
+ close();return tracks
+}
 function partsFor(r){return (r.runningAt!==undefined?[[r.takenAt,r.runningAt,'w'],[r.runningAt,r.end,'a']]:[[r.takenAt,r.end,'w']]).flatMap(([a,b,k])=>intervalsMinus(a,b,slot(r)).map(([l,h])=>[l,h,k]))}
+// Total length of some intervals inside a period, where two that overlap count once.
+function covered(list,from,to){let n=0,until=from;for(const [l,h] of list.sort((a,b)=>a[0]-b[0])){const a=Math.max(l,until),b=Math.min(h,to);if(b>a){n+=b-a;until=b}}return n}
+// Several agents can share a bench: it is active as soon as one of them works.
 function metrics(i,from=start,to=end){
- let a=0,w=0,u=0;for(let r of series(i)){if(r.end<=from||r.takenAt>=to)continue;for(let [l,h,k] of partsFor(r)){const n=clip(l,h,from,to);if(k==='a')a+=n;else w+=n}}
+ const active=[],busy=[];let u=0;for(let r of series(i)){if(r.end<=from||r.takenAt>=to)continue;for(let [l,h,k] of partsFor(r)){busy.push([l,h]);if(k==='a')active.push([l,h])}}
+ const a=covered(active,from,to),w=covered(busy,from,to)-a;
  for(let x of unknownFor(i))u+=clip(x.start,x.end,from,to);
  return {a,w,u,e:Math.max(0,to-from-a-w-u)}
 }
@@ -240,21 +255,22 @@ function render(){
   for(let r of D.runs){
     let i=slot(r);if(!lanes.includes(i))continue;
     let parts=partsFor(r);
+    const track=D.tracks.get(r.key),barY=Y(i)+1+track.at*barH/track.of,runH=barH/track.of-(track.of>1?1:0);
     for(let [a,b,k] of parts){
       let l=Math.max(a,start),h=Math.min(b,end);if(h<=l)continue;
-      let x=timeX(l),width=Math.max(1,timeX(h)-x),y=Y(i),state=k==='a'?T('Active','Actif'):T('Waiting for launch','Attente de lancement');
+      let x=timeX(l),width=Math.max(1,timeX(h)-x),state=k==='a'?T('Active','Actif'):T('Waiting for launch','Attente de lancement');
       let dim=pipeline&&!pipelineMatches(r),sel=selected?.key===r.key&&selected?.state===k,klass='bar'+(dim?' dimmed':pipeline?' pipeline':'');
       if(dense&&width<8&&(!pipeline||dim)){
        const key=i+'|'+k+'|'+(dim?1:0),group=compactGroups.get(key)||{i,k,dim,paths:[]};
-       const right=timeX(h);group.paths.push('M'+x+' '+(y+1)+' L'+right+' '+(y+1)+' L'+right+' '+(y+1+barH)+' L'+x+' '+(y+1+barH)+' Z');compactGroups.set(key,group);continue
+       const right=timeX(h);group.paths.push('M'+x+' '+barY+' L'+right+' '+barY+' L'+right+' '+(barY+runH)+' L'+x+' '+(barY+runH)+' Z');compactGroups.set(key,group);continue
       }
-      let rect=append('rect',{x,y:y+1,width,height:barH,rx:Math.min(3,width/2),fill:COL[k],class:klass,stroke:sel?'#fff':(r.result==='failed'?'#ff8088':'#203847'),'stroke-width':sel?2:1,tabindex:'0',role:'button','aria-label':state+' '+runName(r)+' '+fmt(a)+' — '+fmt(b),'data-run':r.key,'data-state':k,'aria-pressed':String(!!sel),'data-pipeline':pipelineKey(r)});
+      let rect=append('rect',{x,y:barY,width,height:runH,rx:Math.min(3,width/2),fill:COL[k],class:klass,stroke:sel?'#fff':(r.result==='failed'?'#ff8088':'#203847'),'stroke-width':sel?2:1,tabindex:'0',role:'button','aria-label':state+' '+runName(r)+' '+fmt(a)+' — '+fmt(b),'data-run':r.key,'data-state':k,'aria-pressed':String(!!sel),'data-pipeline':pipelineKey(r)});
       rect.append(node('title',{},state+' · '+runName(r)+' · '+dur(b-a)));
       rect.addEventListener('click',ev=>{if(!drag?.moved&&Date.now()>=suppressClickUntil){ev.stopPropagation();activateRun(r,k,a,b)}});
       rect.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();if(!ev.repeat)activateRun(r,k,a,b,true)}});
       rect.addEventListener('pointerenter',ev=>{if(ev.pointerType!=='touch')showTip(ev,state+' · '+runName(r)+'\n'+fmt(a)+' — '+fmt(b)+' · '+dur(b-a))});
       rect.addEventListener('pointermove',ev=>{if(ev.pointerType!=='touch')placeTip(ev)});rect.addEventListener('pointerleave',hideTip);
-      if(width>38){let p=pipelineInfo(r),txt=width>=110?runName(r):p?.pr?'#'+p.pr:p?.ticket||r.pipeline;append('text',{x:x+width/2,y:y+barH*.59,'text-anchor':'middle','data-base-width':width,class:'barlabel '+(k==='w'?'wait':'')+(dim?' dimmed':'')},txt.length*7+10<=width?txt:'')}
+      if(width>38&&runH>=12){let p=pipelineInfo(r),txt=width>=110?runName(r):p?.pr?'#'+p.pr:p?.ticket||r.pipeline;append('text',{x:x+width/2,y:barY+runH/2+(track.of>1?4:barH*.09),'text-anchor':'middle','data-base-width':width,class:'barlabel '+(k==='w'?'wait':'')+(dim?' dimmed':'')},txt.length*7+10<=width?txt:'')}
     }
   }
   for(const g of compactGroups.values()){
@@ -487,7 +503,8 @@ function prepareData(d,withInsights=true){
   const merged=[];for(const u of unknownByBench[i].sort((a,b)=>a.start-b.start)){const last=merged.at(-1);if(last&&u.start<=last.end)last.end=Math.max(last.end,u.end);else merged.push(u)}unknownByBench[i]=merged
  }
  const pipelinesByAlias=new Map(d.pipelines.map(p=>[p.alias,p])),runsByBench=Array.from({length:9},()=>[]);for(let r of d.runs)runsByBench[slot(r)].push(r);for(let i=1;i<=8;i++)runsByBench[i].sort((a,b)=>a.takenAt-b.takenAt);
- return {...d,unknownByBench,pipelinesByAlias,runsByBench,observations:[...d.observations].sort((a,b)=>a.at-b.at)}
+ const tracks=new Map(runsByBench.flatMap(runs=>[...assignTracks(runs)]));
+ return {...d,unknownByBench,pipelinesByAlias,runsByBench,tracks,observations:[...d.observations].sort((a,b)=>a.at-b.at)}
 }
 function populatePipelines(){
  const sel=$('pipeline');let all=el('option',T('All pipelines','Tous les pipelines'));all.value='';sel.replaceChildren(all);
