@@ -250,6 +250,11 @@ export function insightsFrom({ timeline, steps, replies, pulls, reviews, stopped
   const { start } = timeline;
   // After the last step of the journal nothing is known.
   const now = timeline.observedThrough ?? start;
+  // API reads can finish after the journal clone: do not claim future observations.
+  steps = steps.filter(s => s.at <= now);
+  replies = replies.filter(r => r.at <= now);
+  pulls = pulls.map(p => ({ ...p, closedAt: p.closedAt <= now ? p.closedAt : null, mergedAt: p.mergedAt <= now ? p.mergedAt : null }));
+  reviews = new Map([...reviews].map(([pr, rows]) => [pr, rows.filter(r => r.at <= now)]));
   const byNumber = new Map(pulls.map((pull) => [pull.number, pull]));
   const info = new Map(timeline.pipelines.map((p) => [p.alias, p]));
   const aliasOf = (pr) => timeline.pipelines.find((p) => p.pr === pr)?.alias ?? null;
@@ -449,10 +454,13 @@ export async function readFacts(engine, timeline) {
   return { timeline, steps, replies, pulls, reviews, stopped };
 }
 
-async function main([engine, timeline, out]) {
+async function main([engine, timeline, out, mode]) {
   const { data, summary } = insightsFrom(await readFacts(engine, JSON.parse(readFileSync(timeline, 'utf8'))));
+  if (mode === "--public-live") {
+    for (const p of data.pipelines) p.title = null; // No free-form private repository text in the fast feed.
+  }
   writeFileSync(`${out}/insights.json`, `${JSON.stringify(data)}\n`);
-  writeFileSync(`${out}/summary.json`, `${JSON.stringify(summary, null, 1)}\n`);
+  if (mode !== "--public-live") writeFileSync(`${out}/summary.json`, `${JSON.stringify(summary, null, 1)}\n`);
   console.log(`insights: ${data.waits.length} waits, causes ${data.causesKnown ? 'known' : 'unknown'}`);
 }
 

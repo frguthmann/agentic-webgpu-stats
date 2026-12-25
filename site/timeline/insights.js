@@ -11,9 +11,9 @@ const waitAsRun=w=>({...w,takenAt:w.from,role:'francois',end:w.to,result:'done'}
 const insightOf=r=>INSIGHTS.runs[r.key]||{};
 const share=(v,all)=>all?Math.round(100*v/all)+' %':'—';
 
-/** Reads insights.json. A failure keeps the last ones: the timeline does not depend on them. */
-async function loadInsights(signal){
- try{const r=await fetch('insights.json',{cache:'no-store',credentials:'omit',signal});if(!r.ok)throw Error('HTTP '+r.status);const next=await r.json();if(![1,2].includes(next.version))throw Error('version');INSIGHTS=next.version===1?{...next,empty:next.empty.map(e=>e.bench===7?{...e,bench:8}:e)}:next}catch(e){console.warn('insights.json: '+e.message)}
+/** Install only details paired with the currently displayed timeline. */
+function setInsights(next){
+ INSIGHTS=next?(next.version===1?{...next,empty:next.empty.map(e=>e.bench===7?{...e,bench:8}:e)}:next):NO_INSIGHTS;
 }
 /** The feed calls a gap of 10 minutes unknown. A bench that was free before and after such a gap did not work: its cause is known. */
 function withoutExplained(unknown,observedThrough){

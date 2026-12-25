@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { validateInsights } from './validate-insights.mjs';
 import { failureFrom, insightsFrom, readReply, union } from './insights.mjs';
 
 const MINUTE = 60_000;
@@ -97,4 +98,25 @@ test('third implementer and gate have separate insights, with no invented pre-tr
   assert.equal(summary.periods.all.benches[7].bench,'gate');
   assert.equal(summary.periods.all.benches[7].activeMin,3);
   assert.equal(insightsFrom(facts()).data.version,1);
+});
+
+test('late API facts cannot extend or close waits after the journal cutoff', () => {
+  const f=facts();
+  f.timeline.observedThrough=at(50);
+  f.timeline.runs=f.timeline.runs.filter(r=>r.end<=at(50));
+  f.replies.push({at:at(75),waits:[],idle:{}});
+  const {data}=insightsFrom(f);
+  assert.equal(data.to,at(50));
+  assert.deepEqual(data.waits.map(w=>[w.from,w.to,w.answered,w.open]),[[at(20),at(50),undefined,true]]);
+  assert.equal(data.pipelines[0].state,'open');
+  assert.equal(data.pipelines[0].end,at(50));
+});
+
+test('real projection validates and rejects arbitrary text or inconsistent cutoff',()=>{
+ const f=facts(),{data}=insightsFrom(f);
+ for(const p of data.pipelines)p.title=null;
+ assert.equal(validateInsights(data,f.timeline),data);
+ assert.throws(()=>validateInsights({...data,to:data.to+1},f.timeline),/Rejected public insights/);
+ assert.throws(()=>validateInsights({...data,pipelines:data.pipelines.map(p=>({...p,title:'private text'}))},f.timeline),/Rejected public insights/);
+ assert.throws(()=>validateInsights({...data,private:'forbidden'},f.timeline),/Rejected public insights/);
 });
