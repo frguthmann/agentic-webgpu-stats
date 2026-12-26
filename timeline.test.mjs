@@ -51,6 +51,26 @@ const missing=project([snap(1,'take a',{a:run('write',1,undefined)}),snap(2,'mac
 assert.ok(missing.unknown.every(u=>u.start===t(0)&&u.end===t(3)));
 const empty=project([],t(1),1000);
 assert.equal(empty.observedThrough,null);assert.equal(empty.unknown.length,7);
+// The times an agent gave, and its place. Another launch, a wrong token or no real length says nothing.
+const reported=(worked,extras={})=>{
+  const a=run('write',1,1,{pr:undefined,ticket:'T-1234',token:'secret-token',place:2,...extras});
+  const d=project([snap(1,'take write-T-1234',{'write-T-1234':a}),{at:t(200),subject:'write-T-1234 done',state:{runs:{},worked}}],t(201),201_000);
+  assert.ok(!JSON.stringify(d).includes('secret-token'));
+  return d.runs[0];
+};
+const worked={id:'write-T-1234',token:'secret-token',began:t(20),ended:t(150)};
+const exact=reported(worked);
+assert.deepEqual([exact.place,exact.takenAt,exact.began,exact.ended,exact.end],[2,t(1),t(20),t(150),t(200)]);
+const skewed=reported({...worked,began:t(-5),ended:t(230)});
+assert.deepEqual([skewed.began,skewed.ended],[t(1),t(200)],'clocks that differ by seconds stay inside the reservation');
+for(const wrong of [undefined,{...worked,token:'other'},{...worked,id:'write-T-9999'},{...worked,ended:t(20)},{...worked,began:'soon'}]){
+  const r=reported(wrong);assert.equal(r.began,undefined);assert.equal(r.ended,undefined);assert.equal(r.end,t(200));
+}
+assert.equal(reported(worked,{place:7}).place,undefined);
+assert.equal(project([snap(1,'take gate',{g:run('gate',1,undefined,{place:1})})],t(2),2000).runs[0].place,undefined);
+const oneRun=project([snap(1,'take a',{a:run('write',1,1,{place:1})}),snap(100,'a done',{})],t(101),101_000);
+for(const bad of [{place:0},{place:7},{began:t(5)},{ended:t(5)},{began:t(9),ended:t(5)},{began:t(0),ended:t(5)},{began:t(5),ended:t(101)}])
+  assert.throws(()=>validate({...oneRun,runs:[{...oneRun.runs[0],...bad}]}),JSON.stringify(bad));
 console.log('Public timeline fixtures passed.');
 // Exercise the real Git reader, including UTF-8 byte lengths and the pre-window seed.
 const { mkdtempSync, writeFileSync, rmSync }=await import('node:fs');

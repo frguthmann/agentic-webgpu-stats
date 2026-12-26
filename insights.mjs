@@ -209,6 +209,10 @@ export function edgesFrom(runs, waits) {
   return edges;
 }
 
+/** When an agent worked: the times it gave, else from the reported start to the recorded end. */
+const workStart = (run) => run.began ?? run.runningAt;
+const workEnd = (run) => run.ended ?? run.end;
+
 /** One line per ticket or PR: where its time went. */
 export function pipelinesFrom({ runs, waits, unknown, pulls, now, info }) {
   const groups = new Map();
@@ -232,8 +236,9 @@ export function pipelinesFrom({ runs, waits, unknown, pulls, now, info }) {
     const within = (periods) => periods.map(([a, b]) => [Math.max(a, start), Math.min(b, end)]).filter(([a, b]) => b > a);
     const layers = [
       list.flatMap((run) => (unknown.get(run.bench) ?? []).map((u) => [Math.max(u.start, run.takenAt), Math.min(u.end, run.end)])).filter(([a, b]) => b > a),
-      list.filter((run) => run.runningAt).map((run) => [run.runningAt, run.end]),
-      list.map((run) => [run.takenAt, run.runningAt ?? run.end]),
+      list.filter(workStart).map((run) => [workStart(run), workEnd(run)]),
+      // With the real times, the rest of a run is waiting, so it falls in `other`.
+      list.filter((run) => run.began === undefined).map((run) => [run.takenAt, run.runningAt ?? run.end]),
       waits.filter((w) => w.pr === pr && w.kind !== 'stuck').map((w) => [w.from, w.to]),
     ].map(within);
     const upTo = layers.map((_, i) => union(layers.slice(0, i + 1).flat()));
@@ -312,9 +317,9 @@ function summaryFrom({ runs, waits, empty, silences, pipelines, unknown, extende
       const gaps = unknown.get(bench) ?? [];
       const cut = (periods) => periods.map(([a, b]) => [Math.max(a, from), Math.min(b, to)]).filter(([a, b]) => b > a);
       const hidden = cut(mine.flatMap((run) => gaps.map((u) => [Math.max(u.start, run.takenAt), Math.min(u.end, run.end)])));
-      // Two agents on one bench count once, and work goes before a launch.
-      const working = [...hidden, ...cut(mine.map((run) => [run.runningAt ?? run.end, run.end]))];
-      const taken = [...working, ...cut(mine.map((run) => [run.takenAt, run.runningAt ?? run.end]))];
+      // Two agents on one bench count once, and work goes before a place that is only held.
+      const working = [...hidden, ...cut(mine.map((run) => [workStart(run) ?? run.end, workEnd(run)]))];
+      const taken = [...working, ...cut(mine.map((run) => [run.takenAt, run.end]))];
       const causes = {};
       for (const e of empty)
         if (e.bench === bench) causes[e.cause] = (causes[e.cause] ?? 0) + overlap(from, to, e.from, e.to);
