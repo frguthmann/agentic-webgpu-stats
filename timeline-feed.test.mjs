@@ -150,6 +150,26 @@ assert.equal(read('visibleLabels.filter(([i])=>i===6).length'),2);
 assert.equal(read('visibleLabels.filter(([i])=>i===8).length'),0);
 console.log('Extended feed, legacy coverage, mobile labels and gate toggle fixtures passed.');
 
+// Places and real working times. The second run has a place only, the third neither.
+const M=60000,task=(key,from,to,more={})=>({id:key,key,role:'write',bench:1,pipeline:'P01',takenAt:origin+from*M,end:origin+to*M,result:'done',...more});
+ui.exact={...ui.fixture,unknown:[1,2,3,4,5,6].map(bench=>({bench,start:origin+20*M,end:origin+40*M})),runs:[
+  task('E01',0,60,{place:3,began:origin+10*M,ended:origin+50*M}),
+  task('E02',60,120,{place:1}),
+  task('E03',60,120),
+]};
+read('D=validateFeed(exact);D=prepareData(exact);range(D.start,D.start+2*HOUR)');
+assert.deepEqual(JSON.parse(read('JSON.stringify(exact.runs.map(slot))')),[13,11,12],'a place is a row; a run without one takes a free row');
+assert.deepEqual(JSON.parse(read('JSON.stringify(partsFor(exact.runs[0]).map(([a,b,k])=>[(b-a)/60000,k]))')),[[10,'w'],[40,'a'],[10,'d']]);
+assert.deepEqual(JSON.parse(read('JSON.stringify(partsFor(exact.runs[1]).map(([a,b,k])=>[(b-a)/60000,k]))')),[[60,'a']]);
+assert.deepEqual(JSON.parse(read('JSON.stringify(metrics(13))')),{a:40*M,w:20*M,u:0,e:60*M},'given times stand where the journal is silent');
+assert.equal(read('agentTotals().tasks.write'),160*M);
+read("selectRun(exact.runs[0],'d',exact.runs[0].ended,exact.runs[0].end)");
+assert.match(ids.detailBody.children[0].textContent,/not handed in yet/);
+for(const bad of ["{place:7}","{place:0}","{began:exact.start+1}","{began:exact.runs[0].end,ended:exact.runs[0].end}","{began:exact.start,ended:exact.runs[0].end+1}"])
+  assert.throws(()=>read('validateFeed({...exact,runs:[{...exact.runs[0],began:undefined,ended:undefined,...'+bad+'}]})'),bad);
+read('selectPipeline("")');
+console.log('Places and real working times passed (rows, pieces, totals, journal gaps, schema).');
+
 // A real-shaped feed: shared gate, failed retry, exact merged edge and a
 // green requalification. Legacy unknown membership must never show zero.
 const gateRun=(key,at,result,pipeline,relatedPipelines)=>({id:key,key,role:'gate',pipeline,
@@ -237,9 +257,9 @@ ui.crew={...ui.fixture,unknown:[1,2,3,4,5,6].map(bench=>({bench,start:origin+5*H
 runInNewContext('D=prepareData(crew);start=D.start;end=D.end',ui);
 const plain=code=>JSON.parse(JSON.stringify(read(code)));
 assert.deepEqual(plain('[...D.rowOf]'),[['E10',11],['E11',12],['E12',13],['E13',14],['E14',15],['E15',11],['E16',6]]);
-assert.deepEqual(plain('metrics(11)'),{a:5*H,u:H,e:2*H});
-assert.deepEqual(plain('benchMetrics(1)'),{a:4*H,u:H,e:3*H},'a bench that two agents share counts once');
-assert.deepEqual(plain('agentTotals()'),{tasks:{write:6*H,fix:2*H,review:5*H,planner:H},a:14*H,e:28*H,u:6*H,known:42*H},'Git needs no agent');
+assert.deepEqual(plain('metrics(11)'),{a:5*H,w:0,u:H,e:2*H});
+assert.deepEqual(plain('benchMetrics(1)'),{a:4*H,w:0,u:H,e:3*H},'a bench that two agents share counts once');
+assert.deepEqual(plain('agentTotals()'),{tasks:{write:6*H,fix:2*H,review:5*H,planner:H},a:14*H,w:0,e:28*H,u:6*H,known:42*H},'Git needs no agent');
 assert.equal(read('Math.max(...[...D.tracks.values()].map(t=>t.of))'),1);
 assert.equal(new Set(plain('["write","fix","spec","planner","gate"].map(role=>colorOf({role}))')).size,5);
 assert.equal(read('colorOf({role:"spec"})===colorOf({role:"rule"})'),true);

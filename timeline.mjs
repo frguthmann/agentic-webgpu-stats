@@ -13,6 +13,9 @@ const ticketId = x => typeof x === 'string' && /^T-[0-9]{4}$/.test(x);
 const positive = x => Number.isSafeInteger(x) && x > 0;
 const time = x => Number.isSafeInteger(x) && x >= 0;
 const expectedBench={planner:[3],write:[1,2,7],fix:[1,2,7],spec:[4],rule:[5],merge:[6]};
+// The loop runs at most this many agents at once, each in a place of its own.
+const MAX_AGENTS=6;
+const placeId=x=>positive(x)&&x<=MAX_AGENTS;
 const benchId=(role,x,limit=7)=>positive(x)&&x<=limit&&expectedBench[role]?.includes(x);
 const prHref = n => 'https://github.com/frguthmann/Agentic_WebGPU/pull/'+n;
 const alias = (prefix,...publicParts) => prefix+createHash('sha256').update(JSON.stringify(publicParts)).digest('hex').slice(0,16);
@@ -37,9 +40,17 @@ function readRun(r, at) {
   // Aliases use fields already in the public projection, not private names or SHAs.
   const members=r.role==='gate'&&Array.isArray(r.members)?r.members.filter(m=>positive(m?.pr)&&typeof m.head==='string'&&typeof m.tree==='string').map(m=>({pr:m.pr,head:m.head,tree:m.tree})):[];
   return {id:alias('E',r.role,r.takenAt,bench??7,pr??ticket??null),role:r.role,
-    takenAt:r.takenAt,runningAt,bench,pr,ticket,
+    takenAt:r.takenAt,runningAt,bench,pr,ticket,place:r.role!=='gate'&&r.role!=='merge'&&placeId(r.place)?r.place:undefined,
+    token:typeof r.token==='string'?r.token:null,
     // These are private matching fields, stripped before serialization.
     head:typeof r.head==='string'?r.head:null,tree:typeof r.tree==='string'?r.tree:null,members};
+}
+// The loop keeps the times an agent gave only in the commit of its report, with the id and token of that launch. The clocks
+// of two machines can differ by some seconds, so a time just outside the reservation moves to its edge.
+function workOf(worked,key,r,at){
+  if(!worked||worked.id!==key||r.token===null||worked.token!==r.token||!time(worked.began)||!time(worked.ended))return {};
+  const inside=x=>Math.min(at,Math.max(r.takenAt,x)),began=inside(worked.began),ended=inside(worked.ended);
+  return ended>began?{began,ended}:{};
 }
 export function project(snapshots, now, duration=WEEK) {
   if (!time(now) || !positive(duration) || duration>WEEK) throw Error('Invalid timeline window');
@@ -86,7 +97,7 @@ export function project(snapshots, now, duration=WEEK) {
     for(const [key,r] of open){
       if(next.get(key)?.id!==r.id) {
         const result=terminal(snapshot.subject??'',key);
-        finish({...r,explicitWriteDone:r.role==='write'&&key==='write-'+r.ticket&&result==='done'},at,result);
+        finish({...r,...workOf(snapshot.state.worked,key,r,at),explicitWriteDone:r.role==='write'&&key==='write-'+r.ticket&&result==='done'},at,result);
       }
     }
     open.clear();
@@ -188,6 +199,7 @@ export function project(snapshots, now, duration=WEEK) {
   }
   const runs=completed.map(r=>({id:r.id,key:r.id,role:r.role,pipeline:r.pipeline,takenAt:Math.max(start,r.takenAt),end:r.end,result:r.result,
     ...(r.bench!==undefined?{bench:r.bench}:{}),...(r.runningAt!==undefined?{runningAt:Math.max(start,r.runningAt)}:{}),
+    ...(r.place!==undefined?{place:r.place}:{}),...(r.ended>start?{began:Math.max(start,r.began),ended:Math.min(end,r.ended)}:{}),
     ...(r.relatedPipelines?{relatedPipelines:r.relatedPipelines}:{}),...(r.open?{open:true}:{})}));
   const result={start,end,observedThrough,runs,edges,observations:[],pipelines:[...pipelines.values()],
     ...(bench7Since!==null?{bench7Since}:{}),
@@ -213,12 +225,14 @@ export function validate(d) {
     ok(p.ticket===undefined||ticketId(p.ticket));ps.add(p.alias);
   }
   for(const r of d.runs){
-    ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open','relatedPipelines']));
+    ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open','relatedPipelines','place','began','ended']));
     ok(publicAlias(r.id,'E')&&r.key===r.id&&!ids.has(r.id)&&ROLES.has(r.role)&&ps.has(r.pipeline)&&RESULTS.has(r.result));
     ok(time(r.takenAt)&&time(r.end)&&r.takenAt>=d.start&&r.takenAt<=r.end&&r.end<=d.end);
     ok(r.role==='gate'?r.bench===undefined:benchId(r.role,r.bench,extended?7:6)&& (r.bench!==7||r.takenAt>=d.bench7Since));
     ok(r.relatedPipelines===undefined||r.role==='gate'&&Array.isArray(r.relatedPipelines)&&r.relatedPipelines.length>0&&new Set(r.relatedPipelines).size===r.relatedPipelines.length&&r.relatedPipelines.every(p=>p!==r.pipeline&&ps.has(p)));
     ok(r.runningAt===undefined||(time(r.runningAt)&&r.runningAt>=r.takenAt&&r.runningAt<=r.end));
+    ok(r.place===undefined||r.role!=='gate'&&r.role!=='merge'&&placeId(r.place));
+    ok(r.began===undefined?r.ended===undefined:r.open===undefined&&time(r.began)&&time(r.ended)&&r.takenAt<=r.began&&r.began<r.ended&&r.ended<=r.end);
     ok(r.open===undefined?r.result!=='in_progress':r.open===true&&r.result==='in_progress'&&r.end===d.observedThrough);
     ids.add(r.id);
   }

@@ -8,7 +8,7 @@ Read `summary.json` first (about 60 KB): it answers most questions. `../timeline
 Dates are ISO 8601 in UTC. Fields that end in `Min` are minutes.
 - `generatedAt`: when the data was read. Older than 3 hours means that the refresh is broken.
 - `periods.last6h`, `periods.last24h`, `periods.all`: totals for each bench. A bench can hold several agents at once; that time counts once.
-  - `activeMin`: work, from the reported start to the recorded end. `launchMin`: reserved, but the start was not reported yet. The coordinator reports starts and ends about every 3 minutes, so the agent was mostly at work in that time; the page counts it as busy. `unknownMin`: a run was open during a gap of more than 10 minutes in the journal.
+  - `activeMin`: work, between the times that the agent gave (`began`, `ended`), else from the reported start to the recorded end. `launchMin`: the place was held without recorded work. For a run with `began`, that is real waiting, before and after the work. For one without, the coordinator had not reported the start yet (it reports about every 3 minutes), so the agent was mostly at work; the page counts it as busy. `unknownMin`: a run was open during a gap of more than 10 minutes in the journal.
   - `emptyMin`, `emptyByCauseMin`: no work, by cause (list below).
   - `francoisMin`: time during which at least one PR waited for the owner, François.
   - `failures`: failed and answered reviews and gates. `rules` counts each rule id that failed.
@@ -17,8 +17,8 @@ Dates are ISO 8601 in UTC. Fields that end in `Min` are minutes.
 - `tickets`: newest first. `totalMin` = `workMin` + `launchMin` + `francoisMin` + `silentMin` + `otherWaitMin`. `sentBack` counts attempts refused because something else held the files.
 
 ## ../timeline.json
-Times are milliseconds since 1970, UTC. `observedThrough` is the last step of the journal: nothing is known after it. Runs on the same bench can overlap: writers and fixers share benches 1, 2 and 7, and there can be two spec reviewers and two rule reviewers. `bench` is therefore not the number of an agent; the page puts each run in the first free of six rows, because the loop runs at most six agents at once.
-- `runs`: `id`, `role` (write, fix, planner, spec, rule, merge, gate), `bench` 1 to 6 (implementer 1, implementer 2, planner, spec review, rule review, merge), or 7 (implementer 3; only when `bench7Since` exists); a gate has none, `pipeline`, `relatedPipelines` when a gate tests several PRs, `takenAt`, `runningAt`, `end`, `result` (passed, failed, done, merged, ended, in_progress).
+Times are milliseconds since 1970, UTC. `observedThrough` is the last step of the journal: nothing is known after it. Runs on the same bench can overlap: writers and fixers share benches 1, 2 and 7, and there can be two spec reviewers and two rule reviewers. `bench` is therefore not the number of an agent. `place` is: 1 to 6, one for each agent at work at once. The page puts a run without `place` in the first free of six rows.
+- `runs`: `id`, `role` (write, fix, planner, spec, rule, merge, gate), `bench` 1 to 6 (implementer 1, implementer 2, planner, spec review, rule review, merge), or 7 (implementer 3; only when `bench7Since` exists); a gate has none, `pipeline`, `relatedPipelines` when a gate tests several PRs, `place` (agents only), `takenAt` (reserved), `runningAt` (start reported by the coordinator), `began` and `ended` (when the agent really worked, by its own clock; absent when it did not say so, or while it works), `end` (result received), `result` (passed, failed, done, merged, ended, in_progress).
 - `pipelines`: `alias` (the `pipeline` of a run), `pr`, `prUrl`, `ticket`. `edges`: handoffs between runs. `unknown`: gaps of more than 10 minutes in the journal, by bench. In historical feeds without `bench7Since`, bench 7 means the remote gate; in extended feeds, bench 8 means the remote gate and bench 7 means implementer 3. `bench7Since` is the first observed reservation of the third implementer in the projected window; before then its coverage is unknown.
 
 ## Gate qualifications chart
@@ -36,4 +36,4 @@ Same ids and times as timeline.json. Written in the same hourly run.
 francois: more than half of the ready tickets need files of a PR that waits for François. files: the ready tickets need files of other open work. limit: too many open PRs. stock: enough tickets are ready, so the planner rests. nothing: no work of this kind. turn: the loop has not looked again yet. stopped: a known stop, noted by hand. silent: the loop wrote nothing, cause unknown.
 
 ## Limits
-A start can be reported late: real work is longer than `activeMin` and the launch shorter. Reasons are ids and counts only; the text is in the private PR.
+Without `began`, a start can be reported late: real work is longer than `activeMin` and the launch shorter. Reasons are ids and counts only; the text is in the private PR.

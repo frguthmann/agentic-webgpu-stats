@@ -85,6 +85,16 @@ test('totals leave out the gaps of the journal', () => {
   assert.equal(data.pipelines[0].silent, 3 * MINUTE);
 });
 
+test('counts only the time that an agent gave as work, and the rest of its place as waiting', () => {
+  const exact = facts();
+  Object.assign(exact.timeline.runs[0], { began: at(2), ended: at(7) });
+  const { data, summary } = insightsFrom(exact), [first] = summary.periods.all.benches, [p] = data.pipelines, [before] = insightsFrom(facts()).data.pipelines;
+  assert.deepEqual([first.activeMin, first.launchMin, first.emptyMin], [5, 5, 60]);
+  assert.equal(before.work - p.work, 4 * MINUTE);
+  assert.equal(before.launch - p.launch, 1 * MINUTE);
+  assert.equal(p.work + p.launch + p.francois + p.silent + p.other, p.total);
+});
+
 test('third implementer and gate have separate insights, with no invented pre-trial empty causes', () => {
   const f=facts();
   f.timeline.bench7Since=at(10);
