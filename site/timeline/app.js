@@ -106,8 +106,8 @@ function assignTracks(runs){
  }
  close();return tracks
 }
-// A run counts from its reservation. The agent starts within a minute or so, but the coordinator reports the start only in its
-// next request, about 3 minutes later: `runningAt` is the time of that report, not of the start.
+// A run holds its agent from its reservation to its reported end. The coordinator reports starts and ends in batches, about
+// every 3 minutes: `runningAt` is the time of that report, not of the start.
 function partsFor(r,gaps=unknownFor(slot(r))){return intervalsMinus(r.takenAt,r.end,gaps).map(([l,h])=>[l,h,'a'])}
 // Total length of some intervals inside a period, where two that overlap count once.
 function covered(list,from,to){let n=0,until=from;for(const [l,h] of list.sort((a,b)=>a[0]-b[0])){const a=Math.max(l,until),b=Math.min(h,to);if(b>a){n+=b-a;until=b}}return n}
@@ -670,7 +670,15 @@ function ready(data){
  showProvenance();defaultDetail();
  $('pinLabels').onclick=togglePin;sc.addEventListener('click',ev=>{if(Date.now()<suppressClickUntil){ev.stopPropagation();return}if(!pinned||ev.detail===0)return;const x=ev.clientX-sc.getBoundingClientRect().left;if(x>=0&&x<layout.L){ev.stopPropagation()}},true);
  sc.addEventListener('touchstart',beginPinch,{capture:true,passive:false});sc.addEventListener('touchmove',movePinch,{capture:true,passive:false});window.addEventListener('touchend',finishPinch,{capture:true,passive:true});window.addEventListener('touchcancel',finishPinch,{capture:true,passive:true});sc.addEventListener('scroll',()=>{lastScrollAt=Date.now();if(touchTrack){touchTrack.moved=true;suppressClickUntil=Date.now()+350}updateScrollControl();schedulePending()},{passive:true});$('scrollPosition').oninput=e=>{sc.scrollLeft=Number(e.target.value);updateScrollControl()};
- $('closeDialog').onclick=()=>{const dialog=$('ticketDialog');if(dialog.close)dialog.close();else dialog.removeAttribute('open');applyPending()};$('ticketDialog').addEventListener('close',applyPending);
+ const closeDialog=()=>{const dialog=$('ticketDialog');if(dialog.close)dialog.close();else dialog.removeAttribute('open');applyPending()};
+ $('closeDialog').onclick=closeDialog;
+ // A tap beside the window lands on its backdrop, which belongs to the dialog too: only the position tells them apart.
+ $('ticketDialog').addEventListener('click',ev=>{
+  if(ev.target!==$('ticketDialog'))return;
+  const box=$('ticketDialog').getBoundingClientRect();
+  if(ev.clientX<box.left||ev.clientX>box.right||ev.clientY<box.top||ev.clientY>box.bottom)closeDialog()
+ });
+ $('ticketDialog').addEventListener('close',applyPending);
  moveRangeControls();const resize=()=>{moveRangeControls();if(layout&&Math.abs(sc.clientWidth-layout.viewport)>1){render()}else updateScrollControl()};window.addEventListener('resize',resize,{passive:true});if(typeof ResizeObserver==='function'){const observer=new ResizeObserver(resize);observer.observe(sc)}
  $('en').onclick=()=>switchLanguage('en');$('fr').onclick=()=>switchLanguage('fr');render();showFreshness()
 }
