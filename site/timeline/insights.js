@@ -83,7 +83,7 @@ function showInsights(){
  for(const e of INSIGHTS.empty){const t=writerIds.includes(e.bench)?clip(e.from,e.to):0;if(!t||['silent','stopped'].includes(e.cause))continue;total[e.cause]=(total[e.cause]||0)+t;for(const by of e.by||[])blame[by]=(blame[by]||0)+t}
  const list=Object.entries(total).sort((a,b)=>b[1]-a[1]),all=list.reduce((n,[,t])=>n+t,0),box=$('causes');
  const quote=causeName(list[0]?.[0]).replace(/^./,c=>c.toLowerCase());
- const agents=agentTotals(),busy=T('The agents were busy ','Les agents ont été occupés ')+share(agents.a,agents.known)+T(' of the time. ',' du temps. ');
+ const agents=agentTotals(),busy=T('The agents were busy ','Les agents ont été occupés ')+(agents.x>=1000?T('at most ','au plus '):'')+share(agents.a,agents.known)+T(' of the time. ',' du temps. ');
  $('headline').textContent=known<60000?T('The journal says nothing about the agents in this period.','Le journal ne dit rien des agents sur cette période.'):
   empty<1000?busy+T('The places to write or fix were busy the whole time.','Les places pour écrire ou corriger ont été occupées tout le temps.'):
   busy+T('The places to write or fix were empty ','Les places pour écrire ou corriger ont été vides ')+share(empty,known)+T(' of the time.',' du temps.')+(INSIGHTS.causesKnown&&all?T(' Main cause: ',' Cause principale : ')+quote+' ('+share(list[0][1],all)+T(' of the empty time).',' du temps vide).'):'');

@@ -13,6 +13,9 @@ translatedLabels();
 const TASK_COLORS={write:'#52d6a5',fix:'#e06fb8',review:'#5b9df5',planner:'#e8e2f5',machine:'#8fa3b5'};
 const taskOf=r=>({spec:'review',rule:'review',merge:'machine',gate:'machine'}[r.role]||r.role);
 const colorOf=r=>TASK_COLORS[taskOf(r)];
+// An agent's run without real times is hatched in the color of its task: the place was taken, the work inside it is not known.
+const UNTIMED_STRIPE='#17212c';
+const fillOf=(r,k)=>k!=='a'?COL.w:isTimed(r)?colorOf(r):'url(#untimed-'+taskOf(r)+')';
 const UNKNOWN_FILL='repeating-linear-gradient(135deg,#b66ed9 0 3px,#6d4a86 3px 6px)';
 // One row for each agent the loop can run at the same time, then Git (6) and the gate (8), which need no agent.
 const AGENT_ROWS=[11,12,13,14,15,16];
@@ -111,6 +114,8 @@ function assignTracks(runs){
 // A run holds its place from its reservation to its reported end. `runningAt` is only the time at which the coordinator
 // reported the start, in a batch. The real times are `began` and `ended`, which the agent gives with its result.
 const isExact=r=>r.began!==undefined;
+/** Git and the gate are no agents: the journal has their exact times. */
+const isTimed=r=>isExact(r)||!isAgent(slot(r));
 /** The pieces of a run: 'a' at work, 'w' before the agent began, 'd' after it ended. Without real times, all of it is 'a'. */
 function partsFor(r,gaps=unknownFor(slot(r))){
  const pieces=isExact(r)?[[r.takenAt,r.began,'w'],[r.began,r.ended,'a'],[r.ended,r.end,'d']]:[[r.takenAt,r.end,'a']];
@@ -118,36 +123,39 @@ function partsFor(r,gaps=unknownFor(slot(r))){
 }
 const isWork=([,,k])=>k==='a';
 const pieceLabel=(r,k)=>k==='a'?labels[r.role]:k==='w'?T('Task given, agent not started yet','Tâche donnée, agent pas encore démarré'):T('Agent done, result not handed in yet','Agent terminé, résultat pas encore transmis');
+/** A share of the time at work. It is only a ceiling when some runs in it have no real times. */
+const atMost=(m,text)=>(m.x>=1000?'≤ ':'')+text;
 // Total length of some intervals inside a period, where two that overlap count once.
 function covered(list,from,to){let n=0,until=from;for(const [l,h] of list.sort((a,b)=>a[0]-b[0])){const a=Math.max(l,until),b=Math.min(h,to);if(b>a){n+=b-a;until=b}}return n}
 function metrics(i,from=start,to=end){return metricsOf(series(i),unknownFor(i),from,to)}
 // A bench of the loop, which several agents can share: it is busy as soon as one of them works.
 function benchMetrics(i){return metricsOf(D.runsByBench[i],D.unknownByBench[i],start,end)}
 function metricsOf(runs,gaps,from,to){
- const busy=[],held=[];let u=0;for(const r of runs)if(r.end>from&&r.takenAt<to)for(const part of partsFor(r,gaps)){held.push(part);if(isWork(part))busy.push(part)}
+ const busy=[],held=[],timed=[];let u=0;for(const r of runs)if(r.end>from&&r.takenAt<to)for(const part of partsFor(r,gaps)){held.push(part);if(isWork(part)){busy.push(part);if(isTimed(r))timed.push(part)}}
  const a=covered(busy,from,to),w=covered(held,from,to)-a;
  for(const x of gaps)u+=clip(x.start,x.end,from,to);
- return {a,w,u,e:Math.max(0,to-from-a-w-u)}
+ // `x` is the part of `a` that only runs without real times cover.
+ return {a,x:a-covered(timed,from,to),w,u,e:Math.max(0,to-from-a-w-u)}
 }
 /** What the agents did between two times: work by task, waiting, free and unknown time, all added up. */
 function agentTotals(from=start,to=end){
  const tasks={write:0,fix:0,review:0,planner:0},rows=AGENT_ROWS.map(i=>metrics(i,from,to)),sum=k=>rows.reduce((n,m)=>n+m[k],0);
  for(const i of AGENT_ROWS)for(const r of series(i))if(r.end>from&&r.takenAt<to)for(const [a,b] of partsFor(r).filter(isWork))tasks[taskOf(r)]+=clip(a,b,from,to);
  const a=sum('a'),u=sum('u'),known=AGENT_ROWS.length*(to-from)-u;
- return {tasks,a,w:sum('w'),e:sum('e'),u,known}
+ return {tasks,a,x:sum('x'),w:sum('w'),e:sum('e'),u,known}
 }
 function stateSummary(){
  const t=agentTotals(),count=AGENT_ROWS.length,some=t.known>=60000;
- $('util').textContent=some?dec((100*t.a/t.known).toFixed(0))+' %':'—';
- $('atWork').textContent=some?dec((count*t.a/t.known).toFixed(1))+T(' of ',' sur ')+count:'—';
- $('activeTotal').textContent=dur(t.a);$('unknownTotal').textContent=dur(D.silent.reduce((n,u)=>n+clip(u.start,u.end),0));
+ $('util').textContent=some?atMost(t,dec((100*t.a/t.known).toFixed(0))+' %'):'—';
+ $('atWork').textContent=some?atMost(t,dec((count*t.a/t.known).toFixed(1))+T(' of ',' sur ')+count):'—';
+ $('activeTotal').textContent=atMost(t,dur(t.a));$('unknownTotal').textContent=dur(D.silent.reduce((n,u)=>n+clip(u.start,u.end),0));
  const all=count*(end-start);
- for(const [k,v] of Object.entries({...t.tasks,wait:t.w,free:t.e,unknown:t.u}))$('share-'+k).textContent=dec((100*v/all).toFixed(0))+' %';
+ for(const [k,v] of Object.entries({...t.tasks,untimed:t.x,wait:t.w,free:t.e,unknown:t.u}))$('share-'+k).textContent=dec((100*v/all).toFixed(0))+' %';
  let tbody=$('metrics');tbody.replaceChildren();let ms=end-start;
  for(let i of shownRows()){let m=metrics(i),tasks={};
   for(const r of series(i))if(r.end>start&&r.takenAt<end)for(const [a,b] of partsFor(r).filter(isWork))tasks[taskOf(r)]=(tasks[taskOf(r)]||0)+clip(a,b);
   const split=[...Object.keys(TASK_COLORS).map(k=>[tasks[k]||0,TASK_COLORS[k]]),[m.w,COL.w],[m.e,COL.e],[m.u,UNKNOWN_FILL]];
-  let tr=document.createElement('tr');let cells=[rowName(i),null,dur(m.a),dur(m.w),dur(m.e),dur(m.u),dec((100*m.a/ms).toFixed(1))+' %'];
+  let tr=document.createElement('tr');let cells=[rowName(i),null,atMost(m,dur(m.a)),dur(m.w),dur(m.e),dur(m.u),atMost(m,dec((100*m.a/ms).toFixed(1))+' %')];
   cells.forEach((v,j)=>{let td=document.createElement('td');if(j===1){const bar=document.createElement('div');bar.className='meter';for(const [t,color] of split){if(!t)continue;let el=document.createElement('i');el.style.width=(100*t/ms)+'%';el.style.background=color;bar.append(el)}td.append(bar)}else td.textContent=v;tr.append(td)});tbody.append(tr)
  }
  showInsights();showGates()
@@ -230,7 +238,9 @@ const visibleLabels=[];
 function visibleWindow(){return [timeAtX(sc.scrollLeft+(pinned?layout.L:0)),timeAtX(sc.scrollLeft+sc.clientWidth)]}
 function updateVisibleLabels(a,b){
  const span=b-a,values=new Map();
- for(const [i,label] of visibleLabels){if(!values.has(i))values.set(i,span>0?clamp(100*metrics(i,a,b).a/span,0,100).toFixed(0)+' % '+T('busy','occupé'):'—');label.textContent=values.get(i)}
+ for(const [i,label] of visibleLabels){if(!values.has(i)){const m=metrics(i,a,b);const share=clamp(100*m.a/span,0,100).toFixed(0)+' %';
+  // On a phone the column has no room for both the sign and the word.
+  values.set(i,span>0?atMost(m,share)+(m.x>=1000&&layout.L<100?'':' '+T('busy','occupé')):'—')}label.textContent=values.get(i)}
 }
 function drawLabel(host,i,y){let [full,brief]=rowTexts(i),label=node('text',{x:8,y:y+14,class:'tracklabel','aria-label':full},brief),metric=node('text',{x:8,y:y+31,class:'trackmetric'});label.append(node('title',{},full));host.append(label,metric);visibleLabels.push([i,metric])}
 // Draw on the same SVG/time axis as the gate blocks, including the pinch preview.
@@ -273,6 +283,7 @@ function render(){
   append('title',{id:'graphTitle'},T('Timeline from ','Frise des agents de ')+fmt(start)+' – '+fmt(end));
   let defs=append('defs'),marker=node('marker',{id:'head',markerWidth:6,markerHeight:6,refX:4,refY:3,orient:'auto',markerUnits:'strokeWidth'});marker.append(node('path',{d:'M0 0 L6 3 L0 6 Z',fill:'#8ad6f1'}));defs.append(marker);
   const hatch=node('pattern',{id:'unknownFill',width:8,height:8,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'});hatch.append(node('rect',{width:8,height:8,fill:'#6d4a86'}),node('rect',{width:4,height:8,fill:COL.u}));defs.append(hatch);
+  for(const [task,color] of Object.entries(TASK_COLORS)){const p=node('pattern',{id:'untimed-'+task,width:7,height:7,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'});p.append(node('rect',{width:7,height:7,fill:color}),node('rect',{width:2,height:7,fill:UNTIMED_STRIPE,'fill-opacity':.55}));defs.append(p)}
   const longPeriod=end-start>DAY,tickOptions=[1000,2000,5000,10000,15000,30000,60000,120000,300000,600000,900000,1800000,HOUR,2*HOUR,3*HOUR,6*HOUR,12*HOUR,DAY,2*DAY,3*DAY,7*DAY];
   const step=tickOptions.find(t=>(end-start)/t<=Math.max(2,Math.min(450,P/(longPeriod?112:76))))||WEEK;
   const tickLabel=t=>longPeriod?formatter(step<DAY?'day-clock':'weekday',{day:'2-digit',month:'2-digit',...(step<DAY?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{weekday:'short'})}).format(t):step<60000?fmtClock(t):short(t);
@@ -303,7 +314,7 @@ function render(){
       // A place that waits is drawn thinner, so that it never looks like work.
       const runH=k==='a'?trackH:trackH*.4,barY=trackY+(trackH-runH)/2;
       let l=Math.max(a,start),h=Math.min(b,end);if(h<=l)continue;
-      let x=timeX(l),width=Math.max(1,timeX(h)-x),state=pieceLabel(r,k),color=k==='a'?colorOf(r):COL.w;
+      let x=timeX(l),width=Math.max(1,timeX(h)-x),state=pieceLabel(r,k),color=fillOf(r,k);
       let dim=pipeline&&!pipelineMatches(r),sel=selected?.key===r.key&&selected?.state===k,klass='bar'+(dim?' dimmed':pipeline?' pipeline':'');
       if(dense&&width<8&&(!pipeline||dim)){
        const key=i+'|'+color+'|'+(dim?1:0),group=compactGroups.get(key)||{i,color,dim,paths:[]};
@@ -322,7 +333,7 @@ function render(){
    const p=append('path',{d:g.paths.join(' '),fill:g.color,opacity:g.dim?.23:1,class:'compact-block','aria-label':rowName(g.i)+' · '+T('Compact recorded blocks','Blocs enregistrés regroupés')});
    p.addEventListener('click',ev=>{
     if(drag?.moved||Date.now()<suppressClickUntil)return;ev.stopPropagation();const t=pointTime(ev);
-    for(const r of series(g.i)){const part=partsFor(r).find(([a,b,k])=>(k==='a'?colorOf(r):COL.w)===g.color&&a<=t&&t<b);if(part){activateRun(r,part[2],part[0],part[1],false,ev);return}}
+    for(const r of series(g.i)){const part=partsFor(r).find(([a,b,k])=>fillOf(r,k)===g.color&&a<=t&&t<b);if(part){activateRun(r,part[2],part[0],part[1],false,ev);return}}
     selectEmpty(g.i,t,ev)
    })
   }
@@ -368,7 +379,7 @@ function activateRun(r,k,a,b,keyboard=false,ev){
 }
 function selectRun(r,k,a,b){
  inspection={kind:'run',at:a};cursor=clamp(a,start,end);selected={key:r.key,state:k};selectedEdge=null;pipeline=pipeline&&hasPipeline(r,pipeline)?pipeline:pipelineKey(r);let body=$('detailBody');body.replaceChildren(el('p',pieceLabel(r,k)+' · '+runName(r)));
- const known=isExact(r)||!isAgent(slot(r));
+ const known=isTimed(r);
  let dl=el('dl');addDL(dl,'Pipeline',runName({pipeline}));addPipelineLinks(dl,{pipeline});if(r.pipeline!==pipeline)addPipelineLinks(dl,r,T('Grouped gate · ','Gate groupé · '));for(let alias of r.relatedPipelines||[]){if(alias===pipeline)continue;const info=D.pipelines.find(p=>p.alias===alias);if(info)addPipelineLinks(dl,{pipeline:alias},T('Grouped gate · ','Gate groupé · '))}addDL(dl,T('Row','Ligne'),rowName(slot(r)));addDL(dl,T('Duration','Durée'),dur(b-a));addDL(dl,known?T('Start','Début'):T('Place taken','Place prise'),fmt(a));addDL(dl,known||r.open?T('End','Fin'):T('Result received','Résultat reçu'),fmt(b)+(r.open?T(' (cutoff)',' (coupure)'):''));if(isExact(r)){if(k!=='a')addDL(dl,T('Task','Tâche'),labels[r.role]);addDL(dl,T('Agent at work','Agent au travail'),fmt(r.began)+' — '+fmt(r.ended));addDL(dl,T('Place held','Place occupée'),fmt(r.takenAt)+' — '+fmt(r.end))}else if(!known)addDL(dl,T('Real working time','Temps de travail réel'),r.open?T('known when the agent hands in its result','connu quand l’agent rendra son résultat'):T('not given by the agent','pas donné par l’agent'));if(!isExact(r)&&r.runningAt!==undefined&&r.runningAt>r.takenAt)addDL(dl,T('Start reported','Départ signalé'),fmt(r.runningAt));addDL(dl,T('Outcome','Résultat'),resultLabel(r));if(whyLabel(r))addDL(dl,T('Reason','Raison'),whyLabel(r));
  for(let e of allEdges().filter(e=>e.from===r.key||e.to===r.key))addDL(dl,e.to===r.key?T('Follows','Suit'):T('Precedes','Précède'),edgeLabel(e));body.append(dl);body.append(el('p',T('Only identifiers and links are shared; timings from the historical event journal are rounded to the second. GitHub may require sign-in.','Seuls les identifiants et les liens sont partagés ; les horodatages du journal historique sont arrondis à la seconde. GitHub peut demander une connexion.')));showObservation(cursor);render()
 }
