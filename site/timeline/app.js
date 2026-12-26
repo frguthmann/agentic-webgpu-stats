@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const NS='http://www.w3.org/2000/svg',COL={e:'#2b3846',u:'#b66ed9',w:'#a98a3f'};
+const NS='http://www.w3.org/2000/svg',COL={e:'#2b3846',u:'#b66ed9',w:'#a98a3f',o:'#91a3b4'};
 let lang='en';
 const T=(en,fr)=>lang==='fr'?fr:en, dec=n=>String(n).replace('.',lang==='fr'?',':'.');
 let labels;
@@ -15,7 +15,7 @@ const taskOf=r=>({spec:'review',rule:'review',merge:'machine',gate:'machine'}[r.
 const colorOf=r=>TASK_COLORS[taskOf(r)];
 // An agent's run without real times is hatched in the color of its task: the place was taken, the work inside it is not known.
 const UNTIMED_STRIPE='#17212c';
-const fillOf=(r,k)=>k!=='a'?COL.w:isTimed(r)?colorOf(r):'url(#untimed-'+taskOf(r)+')';
+const fillOf=(r,k)=>k==='o'||k==='p'?COL.o:k!=='a'?COL.w:isTimed(r)?colorOf(r):'url(#untimed-'+taskOf(r)+')';
 const UNKNOWN_FILL='repeating-linear-gradient(135deg,#b66ed9 0 3px,#6d4a86 3px 6px)';
 // One row for each agent the loop can run at the same time, then Git (6) and the gate (8), which need no agent.
 const AGENT_ROWS=[11,12,13,14,15,16];
@@ -34,7 +34,7 @@ const edgeLabel=e=>({
  review_to_fix:T('Failed review to fix','Revue rouge vers correction'),
  handoff:T('Recorded handoff','Passage de relais observé')
 }[e.kind]||T('Recorded handoff','Passage de relais observé'));
-const resultLabel=r=>({in_progress:T('Open at cutoff','Ouvert à la coupure'),merged:T('Merged','Mergé'),failed:T('Failed','Échec'),passed:T('Passed','Réussi'),done:T('Done','Terminé'),blocked:T('Sent back','Renvoyé'),ended:T('Ended · outcome unknown','Terminé · résultat inconnu')}[insightOf(r).answer||r.result]||T('Unknown','Inconnu'));
+const resultLabel=r=>isOffer(r)?(r.open?T('Awaiting confirmation','En attente de confirmation'):T('Ended without confirmation','Terminé sans confirmation')):({in_progress:T('Open at cutoff','Ouvert à la coupure'),merged:T('Merged','Mergé'),failed:T('Failed','Échec'),passed:T('Passed','Réussi'),done:T('Done','Terminé'),blocked:T('Sent back','Renvoyé'),ended:T('Ended · outcome unknown','Terminé · résultat inconnu')}[insightOf(r).answer||r.result]||T('Unknown','Inconnu'));
 const svg=$('timeline'),overlay=$('laneOverlay'),tip=$('tooltip'),sc=$('traceScroll');
 const dateFormats=new Map();
 function formatter(kind,options){const key=lang+':'+kind;if(!dateFormats.has(key))dateFormats.set(key,new Intl.DateTimeFormat(lang==='fr'?'fr-FR':'en-GB',{timeZone:'Europe/Paris',...options}));return dateFormats.get(key)}
@@ -116,33 +116,53 @@ function assignTracks(runs){
 const isExact=r=>r.began!==undefined;
 /** Git and the gate are no agents: the journal has their exact times. */
 const isTimed=r=>isExact(r)||!isAgent(slot(r));
-/** The pieces of a run: 'a' at work, 'w' before the agent began, 'd' after it ended. Without real times, all of it is 'a'. */
+// No running transition, exact times or terminal work outcome: only a reservation was observed.
+// A generic end may also mean a missed transition, so do not claim that no work occurred.
+const isOffer=r=>!['gate','merge','francois'].includes(r.role)&&!isExact(r)&&r.runningAt===undefined&&['ended','in_progress'].includes(r.result);
+/** 'a' work (possibly an upper bound), 'w' before work, 'd' after work,
+ * 'o' ended without confirmation, 'p' still awaiting confirmation. */
 function partsFor(r,gaps=unknownFor(slot(r))){
- const pieces=isExact(r)?[[r.takenAt,r.began,'w'],[r.began,r.ended,'a'],[r.ended,r.end,'d']]:[[r.takenAt,r.end,'a']];
+ const pieces=isOffer(r)?[[r.takenAt,r.end,r.open?'p':'o']]:isExact(r)?[[r.takenAt,r.began,'w'],[r.began,r.ended,'a'],[r.ended,r.end,'d']]:[[r.takenAt,r.end,'a']];
  return pieces.filter(([l,h])=>h>l).flatMap(([l,h,k])=>intervalsMinus(l,h,gaps).map(([a,b])=>[a,b,k]))
 }
 const isWork=([,,k])=>k==='a';
-const pieceLabel=(r,k)=>k==='a'?labels[r.role]:k==='w'?T('Task given, agent not started yet','Tâche donnée, agent pas encore démarré'):T('Agent done, result not handed in yet','Agent terminé, résultat pas encore transmis');
+const isOfferPiece=([,,k])=>k==='o'||k==='p';
+const pieceLabel=(r,k)=>k==='a'?labels[r.role]:k==='o'?T('Reservation ended without a confirmed start','Réservation terminée sans démarrage confirmé'):k==='p'?T('Reservation awaiting confirmation','Réservation en attente de confirmation'):k==='w'?T('Task given, agent not started yet','Tâche donnée, agent pas encore démarré'):T('Agent done, result not handed in yet','Agent terminé, résultat pas encore transmis');
 /** A share of the time at work. It is only a ceiling when some runs in it have no real times. */
 const atMost=(m,text)=>(m.x>=1000?'≤ ':'')+text;
-// Total length of some intervals inside a period, where two that overlap count once.
-function covered(list,from,to){let n=0,until=from;for(const [l,h] of list.sort((a,b)=>a[0]-b[0])){const a=Math.max(l,until),b=Math.min(h,to);if(b>a){n+=b-a;until=b}}return n}
 function metrics(i,from=start,to=end){return metricsOf(series(i),unknownFor(i),from,to)}
 // A bench of the loop, which several agents can share: it is busy as soon as one of them works.
 function benchMetrics(i){return metricsOf(D.runsByBench[i],D.unknownByBench[i],start,end)}
 function metricsOf(runs,gaps,from,to){
- const busy=[],held=[],timed=[];let u=0;for(const r of runs)if(r.end>from&&r.takenAt<to)for(const part of partsFor(r,gaps)){held.push(part);if(isWork(part)){busy.push(part);if(isTimed(r))timed.push(part)}}
- const a=covered(busy,from,to),w=covered(held,from,to)-a;
- for(const x of gaps)u+=clip(x.start,x.end,from,to);
- // `x` is the part of `a` that only runs without real times cover.
- return {a,x:a-covered(timed,from,to),w,u,e:Math.max(0,to-from-a-w-u)}
+ const events=[],tasks={};let a=0,x=0,w=0,o=0,u=0;
+ for(const r of runs)if(r.end>from&&r.takenAt<to)for(const part of partsFor(r,gaps)){
+  const [l,h]=part,lo=Math.max(l,from),hi=Math.min(h,to);if(hi<=lo)continue;
+  const entry={r,rank:isWork(part)?(isTimed(r)?3:2):isOfferPiece(part)?0:1,task:taskOf(r)};
+  events.push({at:lo,start:true,entry},{at:hi,start:false,entry})
+ }
+ // Attribute each row/bench instant to one state, preferring exact work over
+ // estimated work, confirmed waiting over unresolved offers. Equal-ranked
+ // overlapping work is shared across distinct task categories (not duplicated).
+ events.sort((p,q)=>p.at-q.at);const active=new Set();let previous=from;
+ for(const event of events){const n=event.at-previous;if(n>0&&active.size){
+   const rank=Math.max(...[...active].map(e=>e.rank));
+   if(rank>=2){
+    a+=n;if(rank===2)x+=n;
+    const categories=new Set([...active].filter(e=>e.rank===rank).map(e=>e.task));
+    for(const k of categories)tasks[k]=(tasks[k]||0)+n/categories.size
+   }else{w+=n;if(rank===0)o+=n}
+  }
+  if(event.start)active.add(event.entry);else active.delete(event.entry);previous=event.at
+ }
+ for(const gap of gaps)u+=clip(gap.start,gap.end,from,to);
+ return {a,x,w,o,u,e:Math.max(0,to-from-a-w-u),tasks}
 }
 /** What the agents did between two times: work by task, waiting, free and unknown time, all added up. */
 function agentTotals(from=start,to=end){
  const tasks={write:0,fix:0,review:0,planner:0},rows=AGENT_ROWS.map(i=>metrics(i,from,to)),sum=k=>rows.reduce((n,m)=>n+m[k],0);
- for(const i of AGENT_ROWS)for(const r of series(i))if(r.end>from&&r.takenAt<to)for(const [a,b] of partsFor(r).filter(isWork))tasks[taskOf(r)]+=clip(a,b,from,to);
+ for(const m of rows)for(const [k,v] of Object.entries(m.tasks))tasks[k]+=v;
  const a=sum('a'),u=sum('u'),known=AGENT_ROWS.length*(to-from)-u;
- return {tasks,a,x:sum('x'),w:sum('w'),e:sum('e'),u,known}
+ return {tasks,a,x:sum('x'),w:sum('w'),o:sum('o'),e:sum('e'),u,known}
 }
 function stateSummary(){
  const t=agentTotals(),count=AGENT_ROWS.length,some=t.known>=60000;
@@ -150,11 +170,10 @@ function stateSummary(){
  $('atWork').textContent=some?atMost(t,dec((count*t.a/t.known).toFixed(1))+T(' of ',' sur ')+count):'—';
  $('activeTotal').textContent=atMost(t,dur(t.a));$('unknownTotal').textContent=dur(D.silent.reduce((n,u)=>n+clip(u.start,u.end),0));
  const all=count*(end-start);
- for(const [k,v] of Object.entries({...t.tasks,untimed:t.x,wait:t.w,free:t.e,unknown:t.u}))$('share-'+k).textContent=dec((100*v/all).toFixed(0))+' %';
+ for(const [k,v] of Object.entries({...t.tasks,untimed:t.x,wait:t.w,offer:t.o,free:t.e,unknown:t.u}))$('share-'+k).textContent=dec((100*v/all).toFixed(0))+' %';
  let tbody=$('metrics');tbody.replaceChildren();let ms=end-start;
- for(let i of shownRows()){let m=metrics(i),tasks={};
-  for(const r of series(i))if(r.end>start&&r.takenAt<end)for(const [a,b] of partsFor(r).filter(isWork))tasks[taskOf(r)]=(tasks[taskOf(r)]||0)+clip(a,b);
-  const split=[...Object.keys(TASK_COLORS).map(k=>[tasks[k]||0,TASK_COLORS[k]]),[m.w,COL.w],[m.e,COL.e],[m.u,UNKNOWN_FILL]];
+ for(let i of shownRows()){let m=metrics(i),tasks=m.tasks;
+  const split=[...Object.keys(TASK_COLORS).map(k=>[tasks[k]||0,TASK_COLORS[k]]),[m.w-m.o,COL.w],[m.o,COL.o],[m.e,COL.e],[m.u,UNKNOWN_FILL]];
   let tr=document.createElement('tr');let cells=[rowName(i),null,atMost(m,dur(m.a)),dur(m.w),dur(m.e),dur(m.u),atMost(m,dec((100*m.a/ms).toFixed(1))+' %')];
   cells.forEach((v,j)=>{let td=document.createElement('td');if(j===1){const bar=document.createElement('div');bar.className='meter';for(const [t,color] of split){if(!t)continue;let el=document.createElement('i');el.style.width=(100*t/ms)+'%';el.style.background=color;bar.append(el)}td.append(bar)}else td.textContent=v;tr.append(td)});tbody.append(tr)
  }
@@ -312,7 +331,7 @@ function render(){
     const track=D.tracks.get(r.key),trackY=Y(i)+1+track.at*barH/track.of,trackH=barH/track.of-(track.of>1?1:0);
     for(let [a,b,k] of parts){
       // A place that waits is drawn thinner, so that it never looks like work.
-      const runH=k==='a'?trackH:trackH*.4,barY=trackY+(trackH-runH)/2;
+      const runH=k==='a'?trackH:isOfferPiece([a,b,k])?trackH*.22:trackH*.4,barY=trackY+(trackH-runH)/2;
       let l=Math.max(a,start),h=Math.min(b,end);if(h<=l)continue;
       let x=timeX(l),width=Math.max(1,timeX(h)-x),state=pieceLabel(r,k),color=fillOf(r,k);
       let dim=pipeline&&!pipelineMatches(r),sel=selected?.key===r.key&&selected?.state===k,klass='bar'+(dim?' dimmed':pipeline?' pipeline':'');
@@ -380,7 +399,7 @@ function activateRun(r,k,a,b,keyboard=false,ev){
 function selectRun(r,k,a,b){
  inspection={kind:'run',at:a};cursor=clamp(a,start,end);selected={key:r.key,state:k};selectedEdge=null;pipeline=pipeline&&hasPipeline(r,pipeline)?pipeline:pipelineKey(r);let body=$('detailBody');body.replaceChildren(el('p',pieceLabel(r,k)+' · '+runName(r)));
  const known=isTimed(r);
- let dl=el('dl');addDL(dl,'Pipeline',runName({pipeline}));addPipelineLinks(dl,{pipeline});if(r.pipeline!==pipeline)addPipelineLinks(dl,r,T('Grouped gate · ','Gate groupé · '));for(let alias of r.relatedPipelines||[]){if(alias===pipeline)continue;const info=D.pipelines.find(p=>p.alias===alias);if(info)addPipelineLinks(dl,{pipeline:alias},T('Grouped gate · ','Gate groupé · '))}addDL(dl,T('Row','Ligne'),rowName(slot(r)));addDL(dl,T('Duration','Durée'),dur(b-a));addDL(dl,known?T('Start','Début'):T('Place taken','Place prise'),fmt(a));addDL(dl,known||r.open?T('End','Fin'):T('Result received','Résultat reçu'),fmt(b)+(r.open?T(' (cutoff)',' (coupure)'):''));if(isExact(r)){if(k!=='a')addDL(dl,T('Task','Tâche'),labels[r.role]);addDL(dl,T('Agent at work','Agent au travail'),fmt(r.began)+' — '+fmt(r.ended));addDL(dl,T('Place held','Place occupée'),fmt(r.takenAt)+' — '+fmt(r.end))}else if(!known)addDL(dl,T('Real working time','Temps de travail réel'),r.open?T('known when the agent hands in its result','connu quand l’agent rendra son résultat'):T('not given by the agent','pas donné par l’agent'));if(!isExact(r)&&r.runningAt!==undefined&&r.runningAt>r.takenAt)addDL(dl,T('Start reported','Départ signalé'),fmt(r.runningAt));addDL(dl,T('Outcome','Résultat'),resultLabel(r));if(whyLabel(r))addDL(dl,T('Reason','Raison'),whyLabel(r));
+ let dl=el('dl');addDL(dl,'Pipeline',runName({pipeline}));addPipelineLinks(dl,{pipeline});if(r.pipeline!==pipeline)addPipelineLinks(dl,r,T('Grouped gate · ','Gate groupé · '));for(let alias of r.relatedPipelines||[]){if(alias===pipeline)continue;const info=D.pipelines.find(p=>p.alias===alias);if(info)addPipelineLinks(dl,{pipeline:alias},T('Grouped gate · ','Gate groupé · '))}addDL(dl,T('Row','Ligne'),rowName(slot(r)));addDL(dl,T('Duration','Durée'),dur(b-a));addDL(dl,known?T('Start','Début'):T('Place taken','Place prise'),fmt(a));addDL(dl,isOffer(r)?(r.open?T('Last observation','Dernière observation'):T('Reservation ended','Fin de réservation')):known||r.open?T('End','Fin'):T('Result received','Résultat reçu'),fmt(b)+(r.open?T(' (cutoff)',' (coupure)'):''));if(isExact(r)){if(k!=='a')addDL(dl,T('Task','Tâche'),labels[r.role]);addDL(dl,T('Agent at work','Agent au travail'),fmt(r.began)+' — '+fmt(r.ended));addDL(dl,T('Place held','Place occupée'),fmt(r.takenAt)+' — '+fmt(r.end))}else if(!known)addDL(dl,T('Real working time','Temps de travail réel'),isOffer(r)?T('No start or work confirmed; excluded from busy time','Aucun démarrage ni travail confirmé ; exclu du temps actif'):r.open?T('known when the agent hands in its result','connu quand l’agent rendra son résultat'):T('not given by the agent','pas donné par l’agent'));if(!isExact(r)&&r.runningAt!==undefined&&r.runningAt>r.takenAt)addDL(dl,T('Start reported','Départ signalé'),fmt(r.runningAt));addDL(dl,T('Outcome','Résultat'),resultLabel(r));if(whyLabel(r))addDL(dl,T('Reason','Raison'),whyLabel(r));
  for(let e of allEdges().filter(e=>e.from===r.key||e.to===r.key))addDL(dl,e.to===r.key?T('Follows','Suit'):T('Precedes','Précède'),edgeLabel(e));body.append(dl);body.append(el('p',T('Only identifiers and links are shared; timings from the historical event journal are rounded to the second. GitHub may require sign-in.','Seuls les identifiants et les liens sont partagés ; les horodatages du journal historique sont arrondis à la seconde. GitHub peut demander une connexion.')));showObservation(cursor);render()
 }
 function selectDependency(e,a,b,modal=true){
@@ -398,7 +417,7 @@ function freeText(i,t){
  return rowName(i)+' · '+T('free','libre')+' '+dur(b-a)+'\n'+fmt(a)+' — '+fmt(b)+'\n'+T('Cause at ','Cause à ')+short(t)+T(': ',' : ')+why
 }
 /** Why a place that is taken does no work, shown where the person tapped. */
-const waitText=(r,k,a,b)=>rowName(slot(r))+' · '+T('waiting','attente')+' '+dur(b-a)+'\n'+fmt(a)+' — '+fmt(b)+'\n'+pieceLabel(r,k)+'\n'+labels[r.role]+' · '+runName(r);
+const waitText=(r,k,a,b)=>rowName(slot(r))+' · '+(isOffer(r)?T('unconfirmed reservation','réservation non confirmée'):T('waiting','attente'))+' '+dur(b-a)+'\n'+fmt(a)+' — '+fmt(b)+'\n'+pieceLabel(r,k)+'\n'+labels[r.role]+' · '+runName(r);
 function selectEmpty(i,t,ev){if(unknownFor(i).some(u=>u.start<=t&&t<u.end)){selectUnknown(i,t,ev);return}
  // A waiting piece is thin: a tap just above or below it means the piece.
  for(const r of series(i)){const part=partsFor(r).find(p=>!isWork(p)&&p[0]<=t&&t<p[1]);if(part){activateRun(r,part[2],part[0],part[1],false,ev);return}}

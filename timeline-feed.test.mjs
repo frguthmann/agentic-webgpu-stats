@@ -161,7 +161,7 @@ read('D=validateFeed(exact);D=prepareData(exact);range(D.start,D.start+2*HOUR)')
 assert.deepEqual(JSON.parse(read('JSON.stringify(exact.runs.map(slot))')),[13,11,12],'a place is a row; a run without one takes a free row');
 assert.deepEqual(JSON.parse(read('JSON.stringify(partsFor(exact.runs[0]).map(([a,b,k])=>[(b-a)/60000,k]))')),[[10,'w'],[40,'a'],[10,'d']]);
 assert.deepEqual(JSON.parse(read('JSON.stringify(partsFor(exact.runs[1]).map(([a,b,k])=>[(b-a)/60000,k]))')),[[60,'a']]);
-assert.deepEqual(JSON.parse(read('JSON.stringify(metrics(13))')),{a:40*M,x:0,w:20*M,u:0,e:60*M},'given times stand where the journal is silent');
+assert.deepEqual(JSON.parse(read('JSON.stringify(metrics(13))')),{a:40*M,x:0,w:20*M,o:0,u:0,e:60*M,tasks:{write:40*M}},'given times stand where the journal is silent');
 assert.equal(read('agentTotals().tasks.write'),160*M);
 assert.equal(read('agentTotals().x'),120*M,'runs without real times are counted apart');
 assert.deepEqual(JSON.parse(read('JSON.stringify(exact.runs.map(r=>fillOf(r,"a")))')),['#52d6a5','url(#untimed-write)','url(#untimed-write)']);
@@ -260,9 +260,9 @@ ui.crew={...ui.fixture,unknown:[1,2,3,4,5,6].map(bench=>({bench,start:origin+5*H
 runInNewContext('D=prepareData(crew);start=D.start;end=D.end',ui);
 const plain=code=>JSON.parse(JSON.stringify(read(code)));
 assert.deepEqual(plain('[...D.rowOf]'),[['E10',11],['E11',12],['E12',13],['E13',14],['E14',15],['E15',11],['E16',6]]);
-assert.deepEqual(plain('metrics(11)'),{a:5*H,x:5*H,w:0,u:H,e:2*H});
-assert.deepEqual(plain('benchMetrics(1)'),{a:4*H,x:4*H,w:0,u:H,e:3*H},'a bench that two agents share counts once');
-assert.deepEqual(plain('agentTotals()'),{tasks:{write:6*H,fix:2*H,review:5*H,planner:H},a:14*H,x:14*H,w:0,e:28*H,u:6*H,known:42*H},'Git needs no agent');
+assert.deepEqual(plain('metrics(11)'),{a:5*H,x:5*H,w:0,o:0,u:H,e:2*H,tasks:{write:4*H,planner:H}});
+assert.deepEqual(plain('benchMetrics(1)'),{a:4*H,x:4*H,w:0,o:0,u:H,e:3*H,tasks:{write:3*H,fix:H}},'a bench that two agents share counts once');
+assert.deepEqual(plain('agentTotals()'),{tasks:{write:6*H,fix:2*H,review:5*H,planner:H},a:14*H,x:14*H,w:0,o:0,e:28*H,u:6*H,known:42*H},'Git needs no agent');
 assert.equal(read('Math.max(...[...D.tracks.values()].map(t=>t.of))'),1);
 assert.equal(new Set(plain('["write","fix","spec","planner","gate"].map(role=>colorOf({role}))')).size,5);
 assert.equal(read('colorOf({role:"spec"})===colorOf({role:"rule"})'),true);
@@ -277,3 +277,44 @@ read('setInsights(null)');
 ui.crowded={...ui.crew,runs:[0,1,2,3,4,5,6].map(i=>({...ui.crew.runs[3],id:'E2'+i,key:'E2'+i}))};
 assert.equal(read('Math.max(...[...prepareData(crowded).tracks.values()].map(t=>t.of))'),2);
 console.log('One row for each agent, one color for each task: fixtures passed.');
+
+// A reservation written after the drain cutoff may disappear without a running
+// report. The next reservation can start before that disappearance is observed.
+const at=m=>origin+m*M;
+const offered=(role,bench,place,minute,extra={})=>({role,bench,place,takenAt:at(minute),...extra});
+const offers=project([
+ {at:at(0),subject:'seed',state:{runs:{}}},
+ {at:at(1),subject:'take writer',state:{runs:{writer:offered('write',1,1,1,{ticket:'T-0483'})}}},
+ {at:at(3),subject:'withdraw writer',state:{runs:{planner:offered('planner',3,1,2.95)}}},
+ {at:at(4),subject:'withdraw planner',state:{runs:{}}},
+ {at:at(5),subject:'take writer',state:{runs:{writer:offered('write',1,1,5,{ticket:'T-0285'})}}},
+ {at:at(6),subject:'running writer',state:{runs:{writer:offered('write',1,1,5,{ticket:'T-0285',runningAt:at(6)})}}},
+ {at:at(7),subject:'writer done',state:{runs:{}}},
+ {at:at(8),subject:'take planner',state:{runs:{planner:offered('planner',3,1,8)}}},
+ {at:at(9),subject:'machine',state:{runs:{planner:offered('planner',3,1,8)}}},
+],at(10),10*M);
+ui.offers=offers;
+read('D=validateFeed(offers);D=prepareData(offers);start=D.start;end=D.end;render()');
+assert.deepEqual(plain('D.runs.map(r=>partsFor(r).map(p=>p[2]))'),[['o'],['o'],['a'],['p']]);
+assert.deepEqual(plain('metrics(11)'),{a:2*M,x:2*M,w:4*M,o:4*M,u:M,e:3*M,tasks:{write:2*M}},'overlapping reservation observations count once as waiting, not work');
+const blocks=ids.timeline.children.filter(n=>n.attributes['data-run']);
+assert.equal(blocks.filter(n=>n.attributes['data-state']==='a').length,1,'only confirmed run draws a work bar');
+assert.equal(blocks.filter(n=>['o','p'].includes(n.attributes['data-state'])).length,3);
+assert.ok(blocks.filter(n=>['o','p'].includes(n.attributes['data-state'])).every(n=>n.attributes.fill==='#91a3b4'));
+assert.match(blocks.find(n=>n.attributes['data-state']==='o').attributes['aria-label'],/ended without a confirmed start/);
+assert.match(blocks.find(n=>n.attributes['data-state']==='p').attributes['aria-label'],/awaiting confirmation/);
+
+// Exact work outweighs an overlapping estimated run, and multiple estimated
+// runs of the same or different tasks may not inflate the task breakdown.
+ui.overlap={...ui.offers,unknown:[],runs:[
+ task('E01',0,8,{place:1,role:'write',runningAt:at(1)}),
+ task('E02',1,5,{place:1,role:'fix',runningAt:at(2)}),
+ task('E03',2,4,{place:1,role:'fix',runningAt:at(2)}),
+ task('E04',2,6,{place:1,role:'planner',bench:3,began:at(3),ended:at(5)}),
+ task('E05',6,10,{place:1,result:'ended'}),
+]};
+read('D=prepareData(overlap);start=D.start;end=D.end;render()');
+assert.deepEqual(plain('metrics(11)'),{a:8*M,x:6*M,w:2*M,o:2*M,u:0,e:0,tasks:{write:5*M,fix:M,planner:2*M}});
+assert.equal(read('Object.values(agentTotals().tasks).reduce((a,b)=>a+b,0)'),8*M);
+assert.equal(read('partsFor({...D.runs[0],runningAt:undefined}).every(isWork)'),true,'explicit legacy completion is work evidence even without runningAt');
+console.log('Unconfirmed reservations and overlap fixtures passed (exporter, pending/ended, cutoff, visual blocks, exact work precedence, task totals).');

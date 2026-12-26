@@ -98,11 +98,11 @@ function showAllTickets(){allTickets=true;showTickets()}
 function showTickets(){
  const body=$('tickets'),list=INSIGHTS.pipelines.filter(p=>p.end>start&&p.start<end);body.replaceChildren();
  for(const item of allTickets?list:list.slice(0,10)){
-  // The time before the start was reported is work too: see partsFor.
-  const p={...item,work:item.work+item.launch};
+  // Launch includes reservations that were never confirmed, so do not add it to work.
+  const p=item;
   const tr=el('tr'),name=el('td'),split=el('td'),bar=el('div');tr.tabIndex=0;if(pipeline===p.pipeline)tr.className='on';
   name.append(el('b',[p.ticket,p.pr?'#'+p.pr:null].filter(Boolean).join(' · ')));if(p.title)name.append(el('small',p.title.replace(/^T-\d{4}: /,'')));
-  bar.className='meter';for(const [k,color] of [['work',TASK_COLORS.machine],['francois',CAUSE_COLORS.francois],['silent',UNKNOWN_FILL],['other',COL.e]]){const part=el('i');part.style.width=100*p[k]/Math.max(1,p.total)+'%';part.style.background=color;bar.append(part)}
+  bar.className='meter';for(const [k,color] of [['work',TASK_COLORS.machine],['launch',COL.w],['francois',CAUSE_COLORS.francois],['silent',UNKNOWN_FILL],['other',COL.e]]){const part=el('i');part.style.width=100*p[k]/Math.max(1,p.total)+'%';part.style.background=color;bar.append(part)}
   split.append(bar);
   const state=p.state==='no PR'&&p.sentBack?T('Sent back','Renvoyé'):{merged:T('Merged','Fusionné'),open:T('Open','Ouvert'),closed:T('Closed','Fermé'),'no PR':T('No PR yet','Pas de PR')}[p.state];
   tr.append(name,el('td',state),el('td',dur(p.total)),split,el('td',dur(p.work)),el('td',p.francois?dur(p.francois):'–'),el('td',String(p.fixes)),el('td',String(p.failedReviews+p.failedGates)));
