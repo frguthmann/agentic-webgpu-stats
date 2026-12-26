@@ -191,3 +191,14 @@ assert.throws(()=>validate({...third,bench7Since:t(3)}));
 assert.throws(()=>validate({...third,runs:third.runs.map(r=>r.bench===7?{...r,role:'planner'}:r)}));
 assert.throws(()=>validate({...third,unknown:third.unknown.map(u=>u.bench===8?{...u,bench:9}:u)}));
 console.log('Legacy gate and simultaneous third implementer fixtures passed.');
+
+// Writers and fixers are numbered apart and there can be two reviewers, so a bench can hold several agents.
+const shared=project([
+  {at:t(1),state:{runs:{}}},
+  {at:t(2),state:{runs:{'write-T-0337':writer(2),'fix-43':run('fix',2,1,{pr:43}),'spec-44':run('spec',2,4,{pr:44}),'spec-45':run('spec',2,4,{pr:45})}}},
+  {at:t(3),state:{runs:{'fix-43':run('fix',2,1,{pr:43})}}},
+],t(3),3000);
+assert.deepEqual(shared.runs.map(r=>r.role).sort(),['fix','spec','spec','write']);
+assert.equal(new Set(shared.runs.map(r=>r.id)).size,4);
+assert.deepEqual(shared.unknown.filter(u=>u.end>t(1)),[],'agents that share a bench are known activity');
+console.log('Shared bench fixtures passed.');

@@ -66,17 +66,15 @@ export function project(snapshots, now, duration=WEEK) {
     const clockMovedBack=previous!==null&&snapshot.at<Math.floor(previous/1000)*1000;
     if(previous===null) missing(start,at);
     else if(at-previous>MAX_GAP || previousInvalid) missing(previous,at);
-    const next=new Map(), used=new Set();
+    const next=new Map();
     let invalid=clockMovedBack;
     for(const [key,raw] of Object.entries(snapshot.state.runs)) {
       if(raw?.role==='atelier') continue; // non-lane role
       if(!ROLES.has(raw?.role)){invalid=true;continue;}
       const r=readRun(raw,at);
       if(!r){invalid=true;continue;}
-      const lane=r.bench??8;
       if(r.bench===7)bench7Since=Math.min(bench7Since??Infinity,Math.max(start,r.takenAt));
-      if(used.has(lane)) invalid=true;
-      used.add(lane);
+      // Several agents can share a bench: the loop numbers writers and fixers apart.
       const old=open.get(key);
       if(old && old.id===r.id) {
         if(old.runningAt!==undefined && r.runningAt!==undefined && old.runningAt!==r.runningAt) invalid=true;

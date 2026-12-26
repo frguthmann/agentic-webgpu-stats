@@ -120,3 +120,19 @@ test('real projection validates and rejects arbitrary text or inconsistent cutof
  assert.throws(()=>validateInsights({...data,pipelines:data.pipelines.map(p=>({...p,title:'private text'}))},f.timeline),/Rejected public insights/);
  assert.throws(()=>validateInsights({...data,private:'forbidden'},f.timeline),/Rejected public insights/);
 });
+
+test('counts two agents on one bench once, and never calls that bench empty', () => {
+  const two = facts();
+  two.timeline.runs.push({ ...run('fix', 1, 2, 4, 6, 'done'), id: 'fix', key: 'fix' });
+  const { data, summary } = insightsFrom(two);
+  const [first] = summary.periods.all.benches;
+  assert.equal(first.activeMin, 9);
+  assert.equal(first.launchMin, 1);
+  assert.equal(first.activeMin + first.launchMin + first.unknownMin + first.emptyMin, 70);
+  assert.equal(data.empty.some((e) => e.bench === 1 && e.from < at(10)), false);
+});
+
+test('reads a request for his authorization as a wait', () => {
+  const { waits } = readReply('OWNER PR #8: fix-8-aa blocked: Owner authorization required for one full gate retry.');
+  assert.deepEqual(waits, [{ pr: 8, kind: 'approval' }]);
+});

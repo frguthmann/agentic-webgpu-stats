@@ -81,7 +81,7 @@ ui.fixture={
   start:origin,end:now,observedThrough:now,edges:[],observations:[],
   pipelines:[{alias:'P01',ticket:'T-0001'}],
   runs:[1,2].map(bench=>({id:'E0'+bench,key:'E0'+bench,bench,role:'write',pipeline:'P01',takenAt:origin+2*H,runningAt:origin+2*H,end:origin+3*H,result:'done'})),
-  unknown:[{bench:1,start:origin+2.5*H,end:origin+2.75*H}],
+  unknown:[1,2,3,4,5,6].map(bench=>({bench,start:origin+2.5*H,end:origin+2.75*H})),
 };
 const read=code=>runInNewContext(code,ui);
 read('ready(fixture)');
@@ -91,21 +91,21 @@ assert.equal(read('end-start'),6*H);
 assert.equal(read('timeZoom'),1);
 assert.equal(sc.scrollWidth,sc.clientWidth,'6h fits in mobile scrollport');
 assert.equal(sc.scrollLeft,0);
-const firstLabel=()=>read('visibleLabels.find(([i])=>i===1)[1].textContent');
-assert.equal(firstLabel(),'12.5 % active','fit displays the whole selected period');
+const firstLabel=()=>read('visibleLabels.find(([i])=>i===11)[1].textContent');
+assert.equal(firstLabel(),'13 % busy','fit displays the whole selected period');
 const summary=ids.activeTotal.textContent;
 read('zoomTo(12*(layout.viewport-layout.L)/layout.P,layout.L)');
-assert.equal(firstLabel(),'100.0 % active','fully green visible half-hour is 100%, even though the six-hour period is not');
+assert.equal(firstLabel(),'100 % busy','fully green visible half-hour is 100%, even though the six-hour period is not');
 assert.equal(ids.activeTotal.textContent,summary,'selected-period summary remains stable when zoomed');
-const updatedNode=read('visibleLabels.find(([i])=>i===1)[1]');
-assert.equal(read('visibleLabels.filter(([i])=>i===1).every(([,n])=>n.textContent==="100.0 % active")'),true,'both pinned and inline labels match');
+const updatedNode=read('visibleLabels.find(([i])=>i===11)[1]');
+assert.equal(read('visibleLabels.filter(([i])=>i===11).every(([,n])=>n.textContent==="100 % busy")'),true,'both pinned and inline labels match');
 read('sc.scrollLeft=timeX(start+30*60000)-layout.L;updateScrollControl()');
-assert.equal(firstLabel(),'50.0 % active','panning includes explicit unknown coverage rather than counting it as active');
-assert.equal(read('visibleLabels.find(([i])=>i===1)[1]'),updatedNode,'scroll updates do not rebuild SVG');
+assert.equal(firstLabel(),'50 % busy','panning includes explicit unknown coverage rather than counting it as active');
+assert.equal(read('visibleLabels.find(([i])=>i===11)[1]'),updatedNode,'scroll updates do not rebuild SVG');
 read('sc.scrollLeft=timeX(start+2*HOUR)-layout.L;updateScrollControl()');
-assert.equal(firstLabel(),'0.0 % active','a wholly empty viewport is 0%');
+assert.equal(firstLabel(),'0 % busy','a wholly empty viewport is 0%');
 read('togglePin()');
-assert.equal(firstLabel(),'0.0 % active','unpin also updates the visible window');
+assert.equal(firstLabel(),'0 % busy','unpin also updates the visible window');
 read('togglePin()');
 ids.h6.onclick();
 assert.equal(sc.scrollLeft,0);assert.equal(read('timeZoom'),1);assert.equal(read('end-start'),6*H);
@@ -138,18 +138,15 @@ assert.throws(()=>read('validateFeed({...newSeven,unknown:[]})'));
 assert.throws(()=>read('validateFeed({...newSeven,unknown:[...newSeven.unknown,{bench:9,start:newSeven.start,end:newSeven.end}]})'));
 mobile=true;sc.clientWidth=320;
 read('D=prepareData(oldSeven);range(D.start,D.end);render()');
-assert.equal(read('layout.lanes.join(",")'),'1,2,3,4,5,6,8');
-assert.equal(ids.activeLabel.textContent,'Total active (6 benches)');
+assert.equal(read('layout.lanes.join(",")'),'11,12,13,14,15,16,6,8');
 read('D=prepareData(newSeven);range(D.start,D.end);render()');
-assert.equal(read('layout.lanes.join(",")'),'1,2,7,3,4,5,6,8');
-assert.equal(ids.activeLabel.textContent,'Total active (7 benches)');
-assert.equal(read('visibleLabels.find(([i])=>i===7)[1].textContent'),'12.5 % active');
-assert.equal(read('visibleLabels.find(([i])=>i===8)[1].textContent'),'12.5 % active');
-assert.equal(read('roles[6]'),'Implementer 3');
+assert.equal(read('layout.lanes.join(",")'),'11,12,13,14,15,16,6,8');
+assert.equal(read('visibleLabels.find(([i])=>i===13)[1].textContent'),'13 % busy');
+assert.equal(read('visibleLabels.find(([i])=>i===8)[1].textContent'),'13 % busy');
 assert.equal(sc.scrollWidth,sc.clientWidth);
 ids.gate.checked=false;read('render()');
-assert.equal(read('layout.lanes.join(",")'),'1,2,7,3,4,5,6');
-assert.equal(read('visibleLabels.filter(([i])=>i===7).length'),2);
+assert.equal(read('layout.lanes.join(",")'),'11,12,13,14,15,16,6');
+assert.equal(read('visibleLabels.filter(([i])=>i===6).length'),2);
 assert.equal(read('visibleLabels.filter(([i])=>i===8).length'),0);
 console.log('Extended feed, legacy coverage, mobile labels and gate toggle fixtures passed.');
 
@@ -234,3 +231,26 @@ assert.equal(loadPath().attributes.d,pathAtZoom,'pan scrolls the shared SVG with
 ids.gate.checked=false;read('render()');
 assert.equal(loadPath(),undefined);assert.equal(ids.gateLoadNote.hidden,true);
 console.log('Gate load fixtures passed (grouped/overlapping membership, failures, waiting, gaps, boundaries, pinned label, pinch and pan, visibility).');
+
+// One row for each agent that the loop can run at once: a run takes the first free row, whatever its task or its bench.
+ui.crew={...ui.fixture,unknown:[1,2,3,4,5,6].map(bench=>({bench,start:origin+5*H,end:origin+6*H})),runs:[['write',1,0,4],['write',1,1,3],['fix',1,1,3],['spec',4,2,4],['rule',5,2,6],['planner',3,4,5],['merge',6,4,5]].map(([role,bench,a,b],i)=>({id:'E1'+i,key:'E1'+i,bench,role,pipeline:'P01',takenAt:origin+a*H,runningAt:origin+(a+.5)*H,end:origin+b*H,result:'done'}))};
+runInNewContext('D=prepareData(crew);start=D.start;end=D.end',ui);
+const plain=code=>JSON.parse(JSON.stringify(read(code)));
+assert.deepEqual(plain('[...D.rowOf]'),[['E10',11],['E11',12],['E12',13],['E13',14],['E14',15],['E15',11],['E16',6]]);
+assert.deepEqual(plain('metrics(11)'),{a:5*H,u:H,e:2*H});
+assert.deepEqual(plain('benchMetrics(1)'),{a:4*H,u:H,e:3*H},'a bench that two agents share counts once');
+assert.deepEqual(plain('agentTotals()'),{tasks:{write:6*H,fix:2*H,review:5*H,planner:H},a:14*H,e:28*H,u:6*H,known:42*H},'Git needs no agent');
+assert.equal(read('Math.max(...[...D.tracks.values()].map(t=>t.of))'),1);
+assert.equal(new Set(plain('["write","fix","spec","planner","gate"].map(role=>colorOf({role}))')).size,5);
+assert.equal(read('colorOf({role:"spec"})===colorOf({role:"rule"})'),true);
+// Where the insights explain the free benches, a free agent is not unknown, but an agent at work still is.
+read('setInsights({...NO_INSIGHTS,version:2,to:D.end,empty:[1,2,3,4].map(bench=>({bench,from:D.start+5*HOUR,to:D.start+6*HOUR,cause:"files"}))})');
+assert.deepEqual(plain('(p=>[p.unknownByRow[11].length,p.unknownByRow[15].length])(prepareData(crew))'),[0,1]);
+assert.match(read('freeText(12,D.start+4*HOUR)'),/^Agent 2 · free 2 h 00 min\n.*\nCause at [0-9:]+: no task for this agent$/);
+read('INSIGHTS.empty.push({bench:7,from:D.start+3*HOUR,to:D.start+5*HOUR,cause:"files",by:["#5"]})');
+assert.match(read('freeText(12,D.start+4*HOUR)'),/Cause at [0-9:]+: Files held by another PR \(#5\)$/);
+read('setInsights(null)');
+// More agents than rows: the last ones share a row.
+ui.crowded={...ui.crew,runs:[0,1,2,3,4,5,6].map(i=>({...ui.crew.runs[3],id:'E2'+i,key:'E2'+i}))};
+assert.equal(read('Math.max(...[...prepareData(crowded).tracks.values()].map(t=>t.of))'),2);
+console.log('One row for each agent, one color for each task: fixtures passed.');

@@ -45,12 +45,6 @@ function drawHisLabel(host,y,L,row){
 function drawInsights(Y,barH,lanes,W,row){
  const calm=()=>!drag?.moved&&Date.now()>=suppressClickUntil;
  append('rect',{x:0,y:Y(0)-5,width:W,height:row,fill:'#151f29','fill-opacity':.6});drawHisLabel(svg,Y(0),layout.L,row);
- for(const e of INSIGHTS.empty){
-  const a=Math.max(e.from,start),b=Math.min(e.to,end),width=timeX(b)-timeX(a);
-  if(!lanes.includes(e.bench)||!CAUSE_COLORS[e.cause]||b<=a||width<.5)continue;
-  const seg=append('rect',{x:timeX(a),y:Y(e.bench)+1,width,height:barH,fill:CAUSE_COLORS[e.cause],'fill-opacity':.8,class:'empty','data-cause':e.cause});
-  seg.append(node('title',{},causeName(e.cause)+' · '+dur(e.to-e.from)));seg.addEventListener('click',ev=>{if(calm()){ev.stopPropagation();selectEmpty(e.bench,pointTime(ev))}})
- }
  const rows=[],height=(barH-3)/4;
  for(const w of INSIGHTS.waits){
   let k=rows.findIndex(until=>until<=w.from);if(k<0)k=rows.length;rows[k]=w.to;
@@ -71,10 +65,12 @@ function selectWait(w){
  if(held)addDL(dl,T('Ready tickets held','Tickets prêts retenus'),String(held));
  $('detailBody').replaceChildren(el('p',waitName(w.kind)),dl);render()
 }
+/** The journal has causes for its benches, not for an agent: a place to write or fix that stayed empty says why agents were free. */
+function freeCause(i,t){const benches=isAgent(i)?[1,2,7]:[i];return INSIGHTS.empty.find(e=>benches.includes(e.bench)&&e.from<=t&&t<e.to)}
 function emptyDetail(i,t){
- const e=INSIGHTS.empty.find(e=>e.bench===i&&e.from<=t&&t<e.to);
- if(!e)return el('p',T('No work assigned to the bench at this recorded instant.','Aucun travail assigné au poste à cet instant enregistré.'));
- const dl=el('dl');addDL(dl,'Cause',causeName(e.cause));if(e.by)addDL(dl,T('Held by','Retenu par'),e.by.join(', '));if(e.tickets)addDL(dl,T('Ready tickets held','Tickets prêts retenus'),String(e.tickets));
+ const e=freeCause(i,t);
+ if(!e)return el('p',isAgent(i)?T('This agent had no task, and no place to write or fix was empty.','Cet agent n’avait pas de tâche, et aucune place pour écrire ou corriger n’était vide.'):T('Nothing was running at this recorded instant.','Rien ne tournait à cet instant enregistré.'));
+ const dl=el('dl');addDL(dl,isAgent(i)?T('Why no ticket started','Pourquoi aucun ticket ne partait'):'Cause',causeName(e.cause));if(e.by)addDL(dl,T('Held by','Retenu par'),e.by.join(', '));if(e.tickets)addDL(dl,T('Ready tickets held','Tickets prêts retenus'),String(e.tickets));
  addDL(dl,T('Start','Début'),fmt(e.from));addDL(dl,T('End','Fin'),fmt(e.to));addDL(dl,T('Duration','Durée'),dur(e.to-e.from));return dl
 }
 
@@ -82,14 +78,15 @@ function emptyDetail(i,t){
 function showInsights(){
  $('noCauses').hidden=INSIGHTS.causesKnown;$('hisTotal').textContent=INSIGHTS.causesKnown?dur(hisTime()):'—';
  $('mergedTotal').textContent=INSIGHTS.pipelines.filter(p=>p.state==='merged'&&p.end>start&&p.end<=end).length;
- const writerIds=realBenches().filter(i=>[1,2,7].includes(i)),writers=writerIds.map(i=>metrics(i)),known=writerIds.length*(end-start)-writers.reduce((n,m)=>n+m.u,0),empty=writers.reduce((n,m)=>n+m.e,0);
+ const writerIds=D.bench7Since===undefined?[1,2]:[1,2,7],writers=writerIds.map(i=>benchMetrics(i)),known=writerIds.length*(end-start)-writers.reduce((n,m)=>n+m.u,0),empty=writers.reduce((n,m)=>n+m.e,0);
  const total={},blame={};
  for(const e of INSIGHTS.empty){const t=writerIds.includes(e.bench)?clip(e.from,e.to):0;if(!t||['silent','stopped'].includes(e.cause))continue;total[e.cause]=(total[e.cause]||0)+t;for(const by of e.by||[])blame[by]=(blame[by]||0)+t}
  const list=Object.entries(total).sort((a,b)=>b[1]-a[1]),all=list.reduce((n,[,t])=>n+t,0),box=$('causes');
  const quote=causeName(list[0]?.[0]).replace(/^./,c=>c.toLowerCase());
- $('headline').textContent=known<60000?T('The journal says nothing about the implementers in this period.','Le journal ne dit rien des implémenteurs sur cette période.'):
-  empty<1000?T('The implementers were busy the whole time.','Les implémenteurs ont été occupés tout le temps.'):
-  T('The implementers were empty ','Les implémenteurs ont été vides ')+share(empty,known)+T(' of the time.',' du temps.')+(INSIGHTS.causesKnown&&all?T(' Main cause: ',' Cause principale : ')+quote+' ('+share(list[0][1],all)+T(' of the empty time).',' du temps vide).'):'');
+ const agents=agentTotals(),busy=T('The agents were busy ','Les agents ont été occupés ')+share(agents.a,agents.known)+T(' of the time. ',' du temps. ');
+ $('headline').textContent=known<60000?T('The journal says nothing about the agents in this period.','Le journal ne dit rien des agents sur cette période.'):
+  empty<1000?busy+T('The places to write or fix were busy the whole time.','Les places pour écrire ou corriger ont été occupées tout le temps.'):
+  busy+T('The places to write or fix were empty ','Les places pour écrire ou corriger ont été vides ')+share(empty,known)+T(' of the time.',' du temps.')+(INSIGHTS.causesKnown&&all?T(' Main cause: ',' Cause principale : ')+quote+' ('+share(list[0][1],all)+T(' of the empty time).',' du temps vide).'):'');
  box.replaceChildren();
  for(const [k,t] of list){const line=el('div'),name=el('span'),dot=el('i'),bar=el('div'),fill=el('i');line.className='cause';dot.className='swatch';bar.className='meter';dot.style.background=fill.style.background=CAUSE_COLORS[k]||COL.e;fill.style.width=100*t/all+'%';bar.append(fill);name.append(dot,causeName(k));line.append(name,bar,el('b',dur(t)));box.append(line)}
  if(!list.length)box.append(el('p',T('No empty period with a known cause here.','Aucune période vide de cause connue ici.')));
@@ -100,10 +97,12 @@ function showInsights(){
 function showAllTickets(){allTickets=true;showTickets()}
 function showTickets(){
  const body=$('tickets'),list=INSIGHTS.pipelines.filter(p=>p.end>start&&p.start<end);body.replaceChildren();
- for(const p of allTickets?list:list.slice(0,10)){
+ for(const item of allTickets?list:list.slice(0,10)){
+  // The time before the start was reported is work too: see partsFor.
+  const p={...item,work:item.work+item.launch};
   const tr=el('tr'),name=el('td'),split=el('td'),bar=el('div');tr.tabIndex=0;if(pipeline===p.pipeline)tr.className='on';
   name.append(el('b',[p.ticket,p.pr?'#'+p.pr:null].filter(Boolean).join(' · ')));if(p.title)name.append(el('small',p.title.replace(/^T-\d{4}: /,'')));
-  bar.className='meter';for(const [k,color] of [['work',COL.a],['launch',COL.w],['francois',CAUSE_COLORS.francois],['silent',COL.u],['other',COL.e]]){const part=el('i');part.style.width=100*p[k]/Math.max(1,p.total)+'%';part.style.background=color;bar.append(part)}
+  bar.className='meter';for(const [k,color] of [['work',TASK_COLORS.machine],['francois',CAUSE_COLORS.francois],['silent',UNKNOWN_FILL],['other',COL.e]]){const part=el('i');part.style.width=100*p[k]/Math.max(1,p.total)+'%';part.style.background=color;bar.append(part)}
   split.append(bar);
   const state=p.state==='no PR'&&p.sentBack?T('Sent back','Renvoyé'):{merged:T('Merged','Fusionné'),open:T('Open','Ouvert'),closed:T('Closed','Fermé'),'no PR':T('No PR yet','Pas de PR')}[p.state];
   tr.append(name,el('td',state),el('td',dur(p.total)),split,el('td',dur(p.work)),el('td',p.francois?dur(p.francois):'–'),el('td',String(p.fixes)),el('td',String(p.failedReviews+p.failedGates)));
