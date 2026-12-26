@@ -83,7 +83,7 @@ function showInsights(){
  for(const e of INSIGHTS.empty){const t=writerIds.includes(e.bench)?clip(e.from,e.to):0;if(!t||['silent','stopped'].includes(e.cause))continue;total[e.cause]=(total[e.cause]||0)+t;for(const by of e.by||[])blame[by]=(blame[by]||0)+t}
  const list=Object.entries(total).sort((a,b)=>b[1]-a[1]),all=list.reduce((n,[,t])=>n+t,0),box=$('causes');
  const quote=causeName(list[0]?.[0]).replace(/^./,c=>c.toLowerCase());
- const agents=agentTotals(),busy=T('The agents worked ','Les agents ont travaillé ')+share(agents.a,agents.known)+T(' of the time. ',' du temps. ');
+ const agents=agentTotals(),busy=T('The agents were busy ','Les agents ont été occupés ')+share(agents.a,agents.known)+T(' of the time. ',' du temps. ');
  $('headline').textContent=known<60000?T('The journal says nothing about the agents in this period.','Le journal ne dit rien des agents sur cette période.'):
   empty<1000?busy+T('The places to write or fix were busy the whole time.','Les places pour écrire ou corriger ont été occupées tout le temps.'):
   busy+T('The places to write or fix were empty ','Les places pour écrire ou corriger ont été vides ')+share(empty,known)+T(' of the time.',' du temps.')+(INSIGHTS.causesKnown&&all?T(' Main cause: ',' Cause principale : ')+quote+' ('+share(list[0][1],all)+T(' of the empty time).',' du temps vide).'):'');
@@ -97,10 +97,12 @@ function showInsights(){
 function showAllTickets(){allTickets=true;showTickets()}
 function showTickets(){
  const body=$('tickets'),list=INSIGHTS.pipelines.filter(p=>p.end>start&&p.start<end);body.replaceChildren();
- for(const p of allTickets?list:list.slice(0,10)){
+ for(const item of allTickets?list:list.slice(0,10)){
+  // The time before the start was reported is work too: see partsFor.
+  const p={...item,work:item.work+item.launch};
   const tr=el('tr'),name=el('td'),split=el('td'),bar=el('div');tr.tabIndex=0;if(pipeline===p.pipeline)tr.className='on';
   name.append(el('b',[p.ticket,p.pr?'#'+p.pr:null].filter(Boolean).join(' · ')));if(p.title)name.append(el('small',p.title.replace(/^T-\d{4}: /,'')));
-  bar.className='meter';for(const [k,color] of [['work',TASK_COLORS.machine],['launch',COL.w],['francois',CAUSE_COLORS.francois],['silent',UNKNOWN_FILL],['other',COL.e]]){const part=el('i');part.style.width=100*p[k]/Math.max(1,p.total)+'%';part.style.background=color;bar.append(part)}
+  bar.className='meter';for(const [k,color] of [['work',TASK_COLORS.machine],['francois',CAUSE_COLORS.francois],['silent',UNKNOWN_FILL],['other',COL.e]]){const part=el('i');part.style.width=100*p[k]/Math.max(1,p.total)+'%';part.style.background=color;bar.append(part)}
   split.append(bar);
   const state=p.state==='no PR'&&p.sentBack?T('Sent back','Renvoyé'):{merged:T('Merged','Fusionné'),open:T('Open','Ouvert'),closed:T('Closed','Fermé'),'no PR':T('No PR yet','Pas de PR')}[p.state];
   tr.append(name,el('td',state),el('td',dur(p.total)),split,el('td',dur(p.work)),el('td',p.francois?dur(p.francois):'–'),el('td',String(p.fixes)),el('td',String(p.failedReviews+p.failedGates)));
