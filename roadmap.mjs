@@ -1,5 +1,5 @@
 // The roadmap of the engine: its features in the order of the build plan, and how far each one is.
-// Reads a full clone of the engine and writes names and counts only, because this repository is public.
+// Reads a full clone of the engine and writes names, counts and check flags only, because this repository is public.
 //
 //   node roadmap.mjs engine site/loop.json site/roadmap.json
 import { execFileSync } from 'node:child_process';
@@ -55,6 +55,8 @@ export function ticketsWithCode(log) {
 }
 
 export function roadmapFrom({ index, plan, tickets, log, openTitles, built = BUILT }) {
+  // Export flags for known entries only. Never copy the private QA notes.
+  const passed = new Set([...plan.matchAll(/^<!-- qa-passed (M[1-9]\d*|F-\d{3}) -->$/gm)].map((m) => m[1]));
   const features = featuresFrom(index);
   const withCode = ticketsWithCode(log);
   const open = new Set(openTitles.flatMap(ticketsIn));
@@ -73,6 +75,7 @@ export function roadmapFrom({ index, plan, tickets, log, openTitles, built = BUI
       id,
       name,
       state,
+      validated: passed.has(id),
       merged: merged.length,
       left: mine.length - merged.length,
       now: mine.some((ticket) => !ticket.merged && open.has(ticket.id)),
@@ -81,6 +84,7 @@ export function roadmapFrom({ index, plan, tickets, log, openTitles, built = BUI
   const phases = phasesFrom(plan).map(({ title, ids }, i) => ({
     title,
     number: i + 1,
+    validated: passed.has(`M${i + 1}`),
     features: ids.filter((id) => features.has(id)).map((id) => describe(features.get(id))),
   }));
   // An empty phase means that the plan is written another way: better an old roadmap than a wrong one.
