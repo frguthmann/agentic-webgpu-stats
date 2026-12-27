@@ -109,25 +109,28 @@
   .roadmap summary small { font-weight: 400; line-height: 1.35; }
   #progress { display: block; }
   .roadmap ul { list-style: none; padding: 0; }
-  .legend { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; gap: 0.25rem 1.25rem; padding-bottom: 0.875rem; font-size: 0.8125rem; color: var(--soft); }
   .phase { border-top: 1px solid var(--line); border-bottom: 0; }
   .phase summary { padding: 0.75rem 0; }
-  .phase .bar { display: flex; gap: 2px; height: 0.375rem; margin-top: 0.4375rem; }
-  .phase .bar i { flex: 1; border-radius: 1px; background: var(--line); }
-  .phase .bar .built { background: var(--good); }
-  .phase .bar .started { background: var(--blue); }
-  .phase .bar .prepared { background: color-mix(in srgb, var(--blue) 35%, transparent); }
-  .phase ul { display: grid; gap: 0.625rem; padding-bottom: 1rem; }
-  .phase li { font-size: 0.875rem; line-height: 1.35; }
-  .phase li small { display: block; }
-  .phase li b { color: var(--blue); }
-  .mark { position: relative; padding-left: 1.375rem; }
-  .mark::before { content: ""; position: absolute; left: 0; top: 0.1875rem; width: 0.8125rem; height: 0.8125rem; border: 1.5px solid var(--soft); border-radius: 50%; }
-  .mark.built::before { border-color: var(--good); background: var(--good); }
-  .mark.built::after { content: ""; position: absolute; left: 0.28rem; top: 0.31rem; width: 0.22rem; height: 0.38rem; border: solid var(--panel); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-  .mark.started::before { border-color: var(--blue); background: linear-gradient(90deg, var(--blue) 50%, transparent 50%); }
-  .mark.prepared::before { border-color: var(--blue); border-style: dashed; }
-  .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .phase summary small { display:block; margin-top:.25rem; }
+  .phase ul { padding-bottom:1rem; }
+  .phase li { padding:.75rem 0; border-top:1px solid var(--line); font-size:.875rem; line-height:1.35; }
+  .phase .row { display:flex; align-items:baseline; justify-content:space-between; gap:.3rem; flex-wrap:wrap; }
+  .phase .name { font-weight:550; margin:.25rem 0; }
+  .phase .badge { font-size:.72rem; font-weight:650; color:var(--soft); }
+  .phase .started { color:light-dark(#145bac,#88bfff); }
+  .phase .tested { color:var(--good); }
+  .phase .prepared { color:light-dark(#875800,#ffd15a); }
+  .phase .qa.pending { color:var(--soft); background:var(--bg); }
+  .phase .qa.pending strong { color:inherit; }
+  .phase .scope { font-size:.8rem; margin:.25rem 0 .45rem; color:var(--soft); }
+  .phase .track { height:5px; border-radius:4px; background:var(--line); overflow:hidden; margin-top:.35rem; }
+  .phase .track i { display:block; height:100%; background:var(--blue); }
+  .phase .qa { padding:.85rem; background:color-mix(in srgb,var(--good) 7%,var(--panel)); border-radius:.55rem; margin-bottom:.8rem; font-size:.84rem; }
+  .phase .qa strong { color:var(--good); display:block; margin-bottom:.2rem; }
+  .phase .metrics { display:flex; gap:1.25rem; margin-bottom:.9rem; }
+  .phase .metrics strong { display:block; font-size:1.45rem; color:var(--ink); font-weight:600; }
+  .roadmap .note { font-size:.8rem; line-height:1.4; color:var(--soft); margin:0 0 .7rem; }
+
 
   @media (min-width: 72rem) {
     main:has(.roadmap:not([hidden])) { max-width: 84rem; display: grid; grid-template-columns: 19rem minmax(0, 1fr); column-gap: 3rem; align-items: start; }
@@ -185,8 +188,8 @@
     <details>
       <summary><h2 id="roadmap">Engine roadmap</h2><small id="progress"></small></summary>
       <div>
-        <div class="legend"><span class="mark built">Built</span><span class="mark started">Code merged</span><span class="mark prepared">Groundwork</span><span class="mark">To do</span></div>
         <div id="phases"></div>
+        <p class="note">Validation covers the listed check. One ticket can contribute to several features.</p>
       </div>
     </details>
   </aside>
@@ -305,7 +308,7 @@
           <div><dt>The engine</dt><dd>The lines that merges add to the src/ folder. A line is not progress in itself, but several days at zero mean something.</dd></div>
           <div><dt>The full check</dt><dd>The times written in the PRs merged in the last seven days, and those the loop records itself at each green check. The agents’ machines do not all run at the same speed.</dd></div>
           <div><dt>The reviews</dt><dd>The number of spec reviews per PR, over seven days.</dd></div>
-          <div><dt>The roadmap</dt><dd>Features and their order come from the engine’s own plan. Built means that a first version runs in the engine, and that list is kept by hand. Code merged means that at least one ticket added code, which can be a small part of the feature. Groundwork means tests, studies or documents only. “To go” counts the tickets written so far, and more will come.</dd></div>
+          <div><dt>The roadmap</dt><dd>Planned means no ticket has merged. Groundwork covers studies, tests and docs. Implemented means code has landed or a first version runs. It can cover part of the feature. Validated means an owner check passed for the stated scope. Milestones have separate checks. Ticket bars reflect the current plan, which can grow.</dd></div>
           <div><dt>Still missing</dt><dd>The tokens the agents really spend. Nothing reports them today.</dd></div>
         </dl>
       </div>
@@ -381,35 +384,68 @@
   }));
 
   // The roadmap, written by roadmap.mjs. The numbers do without it when it is missing.
-  const STATES = { built: 'Built', started: 'Code merged', prepared: 'Groundwork', todo: 'To do' };
+  const STATES = { tested: 'Validated', started: 'Implemented', prepared: 'Groundwork', todo: 'Planned' };
+  const maturity = (f) => f.validated ? 'tested' : f.state === 'built' ? 'started' : f.state;
+  const breakdown = (features) => Object.keys(STATES).map((state) => {
+    const total = features.filter((f) => maturity(f) === state).length;
+    return total && `${total} ${STATES[state].toLowerCase()}`;
+  }).filter(Boolean).join(' · ');
   const make = (tag, className, ...content) => {
     const el = Object.assign(document.createElement(tag), { className });
     el.append(...content);
     return el;
   };
-  const drawPhase = ({ title, number: n, features }, current) => {
-    const built = features.filter((f) => f.state === 'built').length;
-    const summary = make('summary', '', n ? `${n}. ${title}` : title, make('small', '', ` ${built}\u00a0of\u00a0${features.length}`));
-    const order = Object.keys(STATES);
-    const bar = make('div', 'bar', ...features.map((f) => f.state).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((state) => make('i', state)));
-    bar.setAttribute('aria-hidden', 'true');
-    summary.append(bar);
+  // Manual QA evidence is scoped to the exercised behavior, independent of ticket counts.
+  const checkScopes = new Map([
+    ['F-033', 'Opened the original GLB'],
+    ['F-007', 'Added, removed and reparented instances'],
+    ['F-010', 'Changed playback speed per instance'],
+  ]);
+  const drawPhase = ({ title, number: n, features, validated }, current) => {
+    const summary = make('summary', '', n ? `${n}. ${title}` : title, make('small', '', breakdown(features)));
+    const phase = make('details', 'phase', summary);
+    if (n) {
+      const status = validated ? `✓ M${n} reference check passed` : `M${n} · No validation recorded`;
+      const card = make('div', validated ? 'qa' : 'qa pending', make('strong', '', status));
+      if (validated && n === 2) card.append('Robot on main thread and Worker · Animation and instance controls');
+      phase.append(card);
+    }
+    const metric = (value, label) => make('small', '', make('strong', '', value), label);
+    phase.append(make('div', 'metrics',
+      metric(features.length, 'Features'),
+      metric(features.filter((f) => f.left > 0).length, 'With backlog'),
+      metric(features.filter((f) => f.validated).length, 'Validated')));
+    phase.append(make('p', 'note', 'Bars show merged tickets out of those planned. They do not measure feature completeness.'));
     const list = make('ul', '', ...features.map((f) => {
-      const item = make('li', `mark ${f.state}`, make('span', 'unseen', `${STATES[f.state]}: `), f.name);
-      const counts = [f.merged && `${f.merged} ticket${f.merged > 1 ? 's' : ''} merged`, f.left && `${f.left} to go`].filter(Boolean).join(', ');
-      if (counts || f.now) item.append(make('small', '', counts, f.now ? make('b', '', ' · in progress now') : ''));
+      const check = f.validated && (checkScopes.get(f.id) || 'Reference check passed');
+      const state = maturity(f);
+      const badge = make('span', `badge ${state}`, STATES[state]);
+      const item = make('li', '', make('div', 'row', badge, make('small', '', f.id)),
+        make('div', 'name', f.name));
+      if (check) item.append(make('p', 'scope', check));
+      else if (f.state === 'built') item.append(make('p', 'scope', 'First version running'));
+      else if (f.state === 'started') item.append(make('p', 'scope', 'Code merged · Scope may be partial'));
+      if (f.now) item.append(make('small', 'started', 'PR open'));
+      const total = f.merged + f.left;
+      if (total) {
+        const fill = make('i', '');
+        fill.style.width = `${100 * f.merged / total}%`;
+        const track = make('div', 'track', fill);
+        track.setAttribute('aria-hidden', 'true');
+        item.append(make('div', 'row', make('small', '', `${f.merged} / ${total} merged`),
+          make('small', '', f.left ? `${f.left} in backlog` : 'Backlog empty')), track);
+      } else item.append(make('small', '', 'No tickets planned'));
       return item;
     }));
-    const phase = make('details', 'phase', summary, list);
+    phase.append(list);
     phase.open = current;
     return phase;
   };
   read('roadmap.json').then(({ phases }) => {
     const all = phases.flatMap((phase) => phase.features);
-    const count = (state) => all.filter((f) => f.state === state).length;
-    $('#progress').textContent = `${count('built')} features built, ${count('started')} with code merged, ${count('prepared') + count('todo')} still to come`;
-    // The first phase with something left to build is the one the loop works on.
-    const current = phases.find((phase) => phase.features.some((f) => f.state !== 'built'));
+    $('#progress').textContent = breakdown(all);
+    const current = phases.find((phase) => phase.number && !phase.validated &&
+      phase.features.some((f) => f.state !== 'built' && !f.validated)) ?? phases[0];
     $('#phases').append(...phases.map((phase) => drawPhase(phase, phase === current)));
     $('.roadmap > details').open = matchMedia('(min-width: 72rem)').matches;
     $('.roadmap').hidden = false;
