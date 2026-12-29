@@ -173,6 +173,32 @@ for(const bad of ["{place:7}","{place:0}","{began:exact.start+1}","{began:exact.
 read('selectPipeline("")');
 console.log('Places and real working times passed (rows, pieces, totals, journal gaps, schema).');
 
+// Coordinator observations narrow the upper bound without becoming exact work.
+ui.observedLifecycle={...ui.exact,unknown:[],runs:[
+  task('E01',0,60,{place:1,runningAt:origin+20*M,observedStart:origin+10*M,observedEnd:origin+50*M}),
+]};
+read('D=validateFeed(observedLifecycle);D=prepareData(observedLifecycle);range(D.start,D.start+HOUR)');
+assert.deepEqual(JSON.parse(read('JSON.stringify(partsFor(D.runs[0]).map(([a,b,k])=>[(b-a)/60000,k]))')),[[10,'w'],[40,'a'],[10,'d']]);
+assert.equal(read('isExact(D.runs[0])'),false);
+assert.equal(read('metrics(11).a'),40*M);
+assert.equal(read('metrics(11).x'),40*M,'observed lifecycle is still an upper bound on actual work');
+assert.equal(read('fillOf(D.runs[0],"a")'),'url(#observed-write)');
+assert.match(read('pieceLabel(D.runs[0],"a")'),/Observed lifecycle/);
+read("selectRun(D.runs[0],'a',D.runs[0].observedStart,D.runs[0].observedEnd)");
+assert.match(ids.detailBody.children[0].textContent,/Observed lifecycle/);
+ui.bothSources={...ui.observedLifecycle,runs:[{...ui.observedLifecycle.runs[0],began:origin+12*M,ended:origin+45*M}]};
+read('D=validateFeed(bothSources);D=prepareData(bothSources);range(D.start,D.start+HOUR)');
+assert.equal(read('fillOf(D.runs[0],"a")'),'#52d6a5');
+assert.equal(read('metrics(11).x'),0);
+assert.equal(read('metrics(11).a'),33*M,'exact work takes precedence over observed lifecycle');
+for(const bad of ["{observedEnd:undefined}","{runningAt:undefined}","{observedStart:origin+21*M}","{observedEnd:origin+61*M}"]){
+  // The VM has no origin binding; read the fixture start instead.
+  const malformed=bad.replaceAll("origin","observedLifecycle.start").replaceAll("M","60000");
+  assert.throws(()=>read('validateFeed({...observedLifecycle,runs:[{...observedLifecycle.runs[0],...'+malformed+'}]})'),bad);
+}
+read('selectPipeline("")');
+console.log('Observed lifecycle has distinct provenance and upper-bound rendering.');
+
 // A real-shaped feed: shared gate, failed retry, exact merged edge and a
 // green requalification. Legacy unknown membership must never show zero.
 const gateRun=(key,at,result,pipeline,relatedPipelines)=>({id:key,key,role:'gate',pipeline,

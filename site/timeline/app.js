@@ -15,7 +15,7 @@ const taskOf=r=>({spec:'review',rule:'review',merge:'machine',gate:'machine'}[r.
 const colorOf=r=>TASK_COLORS[taskOf(r)];
 // An agent's run without real times is hatched in the color of its task: the place was taken, the work inside it is not known.
 const UNTIMED_STRIPE='#17212c';
-const fillOf=(r,k)=>k==='o'||k==='p'?COL.o:k!=='a'?COL.w:isTimed(r)?colorOf(r):'url(#untimed-'+taskOf(r)+')';
+const fillOf=(r,k)=>k==='o'||k==='p'?COL.o:k!=='a'?COL.w:isTimed(r)?colorOf(r):'url(#'+(isObserved(r)?'observed-':'untimed-')+taskOf(r)+')';
 const UNKNOWN_FILL='repeating-linear-gradient(135deg,#b66ed9 0 3px,#6d4a86 3px 6px)';
 // One row for each agent the loop can run at the same time, then Git (6) and the gate (8), which need no agent.
 const AGENT_ROWS=[11,12,13,14,15,16];
@@ -114,20 +114,22 @@ function assignTracks(runs){
 // A run holds its place from its reservation to its reported end. `runningAt` is only the time at which the coordinator
 // reported the start, in a batch. The real times are `began` and `ended`, which the agent gives with its result.
 const isExact=r=>r.began!==undefined;
+// The coordinator saw both lifecycle boundaries, but neither proves exact work.
+const isObserved=r=>!isExact(r)&&r.observedStart!==undefined;
 /** Git and the gate are no agents: the journal has their exact times. */
 const isTimed=r=>isExact(r)||!isAgent(slot(r));
 // No running transition, exact times or terminal work outcome: only a reservation was observed.
 // A generic end may also mean a missed transition, so do not claim that no work occurred.
-const isOffer=r=>!['gate','merge','francois'].includes(r.role)&&!isExact(r)&&r.runningAt===undefined&&['ended','in_progress'].includes(r.result);
+const isOffer=r=>!['gate','merge','francois'].includes(r.role)&&!isExact(r)&&!isObserved(r)&&r.runningAt===undefined&&['ended','in_progress'].includes(r.result);
 /** 'a' work (possibly an upper bound), 'w' before work, 'd' after work,
  * 'o' ended without confirmation, 'p' still awaiting confirmation. */
 function partsFor(r,gaps=unknownFor(slot(r))){
- const pieces=isOffer(r)?[[r.takenAt,r.end,r.open?'p':'o']]:isExact(r)?[[r.takenAt,r.began,'w'],[r.began,r.ended,'a'],[r.ended,r.end,'d']]:[[r.takenAt,r.end,'a']];
+ const pieces=isOffer(r)?[[r.takenAt,r.end,r.open?'p':'o']]:isExact(r)?[[r.takenAt,r.began,'w'],[r.began,r.ended,'a'],[r.ended,r.end,'d']]:isObserved(r)?[[r.takenAt,r.observedStart,'w'],[r.observedStart,r.observedEnd,'a'],[r.observedEnd,r.end,'d']]:[[r.takenAt,r.end,'a']];
  return pieces.filter(([l,h])=>h>l).flatMap(([l,h,k])=>intervalsMinus(l,h,gaps).map(([a,b])=>[a,b,k]))
 }
 const isWork=([,,k])=>k==='a';
 const isOfferPiece=([,,k])=>k==='o'||k==='p';
-const pieceLabel=(r,k)=>k==='a'?labels[r.role]:k==='o'?T('Reservation ended without a confirmed start','Réservation terminée sans démarrage confirmé'):k==='p'?T('Reservation awaiting confirmation','Réservation en attente de confirmation'):k==='w'?T('Task given, agent not started yet','Tâche donnée, agent pas encore démarré'):T('Agent done, result not handed in yet','Agent terminé, résultat pas encore transmis');
+const pieceLabel=(r,k)=>isObserved(r)?(k==='a'?labels[r.role]+' · '+T('Observed lifecycle (work unknown)','Cycle observé (travail inconnu)'):k==='w'?T('Before observed launch','Avant le lancement observé'):T('After observed completion','Après la fin observée')):k==='a'?labels[r.role]:k==='o'?T('Reservation ended without a confirmed start','Réservation terminée sans démarrage confirmé'):k==='p'?T('Reservation awaiting confirmation','Réservation en attente de confirmation'):k==='w'?T('Task given, agent not started yet','Tâche donnée, agent pas encore démarré'):T('Agent done, result not handed in yet','Agent terminé, résultat pas encore transmis');
 /** A share of the time at work. It is only a ceiling when some runs in it have no real times. */
 const atMost=(m,text)=>(m.x>=1000?'≤ ':'')+text;
 function metrics(i,from=start,to=end){return metricsOf(series(i),unknownFor(i),from,to)}
@@ -302,7 +304,7 @@ function render(){
   append('title',{id:'graphTitle'},T('Timeline from ','Frise des agents de ')+fmt(start)+' – '+fmt(end));
   let defs=append('defs'),marker=node('marker',{id:'head',markerWidth:6,markerHeight:6,refX:4,refY:3,orient:'auto',markerUnits:'strokeWidth'});marker.append(node('path',{d:'M0 0 L6 3 L0 6 Z',fill:'#8ad6f1'}));defs.append(marker);
   const hatch=node('pattern',{id:'unknownFill',width:8,height:8,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'});hatch.append(node('rect',{width:8,height:8,fill:'#6d4a86'}),node('rect',{width:4,height:8,fill:COL.u}));defs.append(hatch);
-  for(const [task,color] of Object.entries(TASK_COLORS)){const p=node('pattern',{id:'untimed-'+task,width:7,height:7,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'});p.append(node('rect',{width:7,height:7,fill:color}),node('rect',{width:2,height:7,fill:UNTIMED_STRIPE,'fill-opacity':.55}));defs.append(p)}
+  for(const [task,color] of Object.entries(TASK_COLORS)){const p=node('pattern',{id:'untimed-'+task,width:7,height:7,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'});p.append(node('rect',{width:7,height:7,fill:color}),node('rect',{width:2,height:7,fill:UNTIMED_STRIPE,'fill-opacity':.55}));const observed=node('pattern',{id:'observed-'+task,width:7,height:7,patternUnits:'userSpaceOnUse'});observed.append(node('rect',{width:7,height:7,fill:color}),node('circle',{cx:3.5,cy:3.5,r:1.6,fill:UNTIMED_STRIPE,'fill-opacity':.6}));defs.append(p,observed)}
   const longPeriod=end-start>DAY,tickOptions=[1000,2000,5000,10000,15000,30000,60000,120000,300000,600000,900000,1800000,HOUR,2*HOUR,3*HOUR,6*HOUR,12*HOUR,DAY,2*DAY,3*DAY,7*DAY];
   const step=tickOptions.find(t=>(end-start)/t<=Math.max(2,Math.min(450,P/(longPeriod?112:76))))||WEEK;
   const tickLabel=t=>longPeriod?formatter(step<DAY?'day-clock':'weekday',{day:'2-digit',month:'2-digit',...(step<DAY?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{weekday:'short'})}).format(t):step<60000?fmtClock(t):short(t);
@@ -398,8 +400,8 @@ function activateRun(r,k,a,b,keyboard=false,ev){
 }
 function selectRun(r,k,a,b){
  inspection={kind:'run',at:a};cursor=clamp(a,start,end);selected={key:r.key,state:k};selectedEdge=null;pipeline=pipeline&&hasPipeline(r,pipeline)?pipeline:pipelineKey(r);let body=$('detailBody');body.replaceChildren(el('p',pieceLabel(r,k)+' · '+runName(r)));
- const known=isTimed(r);
- let dl=el('dl');addDL(dl,'Pipeline',runName({pipeline}));addPipelineLinks(dl,{pipeline});if(r.pipeline!==pipeline)addPipelineLinks(dl,r,T('Grouped gate · ','Gate groupé · '));for(let alias of r.relatedPipelines||[]){if(alias===pipeline)continue;const info=D.pipelines.find(p=>p.alias===alias);if(info)addPipelineLinks(dl,{pipeline:alias},T('Grouped gate · ','Gate groupé · '))}addDL(dl,T('Row','Ligne'),rowName(slot(r)));addDL(dl,T('Duration','Durée'),dur(b-a));addDL(dl,known?T('Start','Début'):T('Place taken','Place prise'),fmt(a));addDL(dl,isOffer(r)?(r.open?T('Last observation','Dernière observation'):T('Reservation ended','Fin de réservation')):known||r.open?T('End','Fin'):T('Result received','Résultat reçu'),fmt(b)+(r.open?T(' (cutoff)',' (coupure)'):''));if(isExact(r)){if(k!=='a')addDL(dl,T('Task','Tâche'),labels[r.role]);addDL(dl,T('Agent at work','Agent au travail'),fmt(r.began)+' — '+fmt(r.ended));addDL(dl,T('Place held','Place occupée'),fmt(r.takenAt)+' — '+fmt(r.end))}else if(!known)addDL(dl,T('Real working time','Temps de travail réel'),isOffer(r)?T('No start or work confirmed; excluded from busy time','Aucun démarrage ni travail confirmé ; exclu du temps actif'):r.open?T('known when the agent hands in its result','connu quand l’agent rendra son résultat'):T('not given by the agent','pas donné par l’agent'));if(!isExact(r)&&r.runningAt!==undefined&&r.runningAt>r.takenAt)addDL(dl,T('Start reported','Départ signalé'),fmt(r.runningAt));addDL(dl,T('Outcome','Résultat'),resultLabel(r));if(whyLabel(r))addDL(dl,T('Reason','Raison'),whyLabel(r));
+ const known=isTimed(r),bounded=isObserved(r);
+ let dl=el('dl');addDL(dl,'Pipeline',runName({pipeline}));addPipelineLinks(dl,{pipeline});if(r.pipeline!==pipeline)addPipelineLinks(dl,r,T('Grouped gate · ','Gate groupé · '));for(let alias of r.relatedPipelines||[]){if(alias===pipeline)continue;const info=D.pipelines.find(p=>p.alias===alias);if(info)addPipelineLinks(dl,{pipeline:alias},T('Grouped gate · ','Gate groupé · '))}addDL(dl,T('Row','Ligne'),rowName(slot(r)));addDL(dl,T('Duration','Durée'),dur(b-a));addDL(dl,bounded?T('Interval start','Début de l’intervalle'):known?T('Start','Début'):T('Place taken','Place prise'),fmt(a));addDL(dl,isOffer(r)?(r.open?T('Last observation','Dernière observation'):T('Reservation ended','Fin de réservation')):bounded?T('Interval end','Fin de l’intervalle'):known||r.open?T('End','Fin'):T('Result received','Résultat reçu'),fmt(b)+(r.open?T(' (cutoff)',' (coupure)'):''));if(isExact(r)){if(k!=='a')addDL(dl,T('Task','Tâche'),labels[r.role]);addDL(dl,T('Agent at work','Agent au travail'),fmt(r.began)+' — '+fmt(r.ended));addDL(dl,T('Place held','Place occupée'),fmt(r.takenAt)+' — '+fmt(r.end))}else if(bounded){addDL(dl,T('Coordinator-observed lifecycle','Cycle observé par le coordinateur'),fmt(r.observedStart)+' — '+fmt(r.observedEnd));addDL(dl,T('Real working time','Temps de travail réel'),T('Unknown; observed elapsed duration is an upper bound','Inconnu ; la durée observée est une borne haute'));addDL(dl,T('Place held','Place occupée'),fmt(r.takenAt)+' — '+fmt(r.end))}else if(!known)addDL(dl,T('Real working time','Temps de travail réel'),isOffer(r)?T('No start or work confirmed; excluded from busy time','Aucun démarrage ni travail confirmé ; exclu du temps actif'):r.open?T('known when the agent hands in its result','connu quand l’agent rendra son résultat'):T('not given by the agent','pas donné par l’agent'));if(!isExact(r)&&r.runningAt!==undefined&&r.runningAt>r.takenAt)addDL(dl,T('Start reported','Départ signalé'),fmt(r.runningAt));addDL(dl,T('Outcome','Résultat'),resultLabel(r));if(whyLabel(r))addDL(dl,T('Reason','Raison'),whyLabel(r));
  for(let e of allEdges().filter(e=>e.from===r.key||e.to===r.key))addDL(dl,e.to===r.key?T('Follows','Suit'):T('Precedes','Précède'),edgeLabel(e));body.append(dl);body.append(el('p',T('Only identifiers and links are shared; timings from the historical event journal are rounded to the second. GitHub may require sign-in.','Seuls les identifiants et les liens sont partagés ; les horodatages du journal historique sont arrondis à la seconde. GitHub peut demander une connexion.')));showObservation(cursor);render()
 }
 function selectDependency(e,a,b,modal=true){
@@ -559,7 +561,7 @@ function validateFeed(d){
  }
  for(const r of d.runs){
   const expected={planner:[3],write:extended?[1,2,7]:[1,2],fix:extended?[1,2,7]:[1,2],spec:[4],rule:[5],merge:[6]};
-  if(!validKeys(r,['id','key','role','pipeline','takenAt','end','runningAt','result','bench','open','relatedPipelines','place','began','ended'])||
+  if(!validKeys(r,['id','key','role','pipeline','takenAt','end','runningAt','result','bench','open','relatedPipelines','place','began','ended','observedStart','observedEnd'])||
     !aliasRE('E').test(r.key)||r.id!==r.key||rids.has(r.key)||!pids.has(r.pipeline)||!rolesAllowed.has(r.role)||
     (r.role==='gate'?r.bench!==undefined:!expected[r.role]?.includes(r.bench)||(r.bench===7&&r.takenAt<d.bench7Since))||
     r.relatedPipelines!==undefined&&(!Array.isArray(r.relatedPipelines)||r.role!=='gate'||r.relatedPipelines.length===0||r.relatedPipelines.length>50||new Set(r.relatedPipelines).size!==r.relatedPipelines.length||r.relatedPipelines.some(a=>a===r.pipeline||!pids.has(a)))||
@@ -567,6 +569,7 @@ function validateFeed(d){
     r.runningAt!==undefined&&(!isTime(r.runningAt)||r.runningAt<r.takenAt||r.runningAt>r.end)||
     r.place!==undefined&&(!AGENT_ROWS[r.place-1]||r.role==='gate'||r.role==='merge')||
     (r.began===undefined?r.ended!==undefined:!isTime(r.began)||!isTime(r.ended)||r.takenAt>r.began||r.began>=r.ended||r.ended>r.end||r.open===true)||
+    (r.observedStart===undefined?r.observedEnd!==undefined:!isTime(r.observedStart)||!isTime(r.observedEnd)||r.takenAt>r.observedStart||r.runningAt===undefined||r.observedStart>r.runningAt||r.observedStart>=r.observedEnd||r.observedEnd>r.end||r.open===true||['gate','merge'].includes(r.role))||
     r.open!==undefined&&typeof r.open!=='boolean'||r.open===true&&(r.result!=='in_progress'||r.end!==d.observedThrough)||r.result==='in_progress'&&r.open!==true)fail();
   rids.add(r.key)
  }
