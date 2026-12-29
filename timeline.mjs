@@ -52,6 +52,15 @@ function workOf(worked,key,r,at){
   const inside=x=>Math.min(at,Math.max(r.takenAt,x)),began=inside(worked.began),ended=inside(worked.ended);
   return ended>began?{began,ended}:{};
 }
+// Coordinator observations are an elapsed lifecycle bound, never exact work. The exact
+// launch token and an independently confirmed start must agree with the closed run.
+function observedOf(worked,key,r,at){
+  if(!worked||worked.id!==key||r.token===null||worked.token!==r.token||r.runningAt===undefined||
+    ['gate','merge'].includes(r.role)||!time(worked.launchedAt)||!time(worked.returnedAt)||
+    worked.launchedAt<r.takenAt||worked.launchedAt>r.runningAt||worked.returnedAt>at+999)return {};
+  const inside=x=>Math.min(at,Math.max(r.takenAt,x)),observedStart=inside(worked.launchedAt),observedEnd=inside(worked.returnedAt);
+  return observedEnd>observedStart?{observedStart,observedEnd}:{};
+}
 export function project(snapshots, now, duration=WEEK) {
   if (!time(now) || !positive(duration) || duration>WEEK) throw Error('Invalid timeline window');
   const start=Math.max(0,now-duration), end=now;
@@ -97,7 +106,7 @@ export function project(snapshots, now, duration=WEEK) {
     for(const [key,r] of open){
       if(next.get(key)?.id!==r.id) {
         const result=terminal(snapshot.subject??'',key);
-        finish({...r,...workOf(snapshot.state.worked,key,r,at),explicitWriteDone:r.role==='write'&&key==='write-'+r.ticket&&result==='done'},at,result);
+        finish({...r,...workOf(snapshot.state.worked,key,r,at),...observedOf(snapshot.state.observedWork,key,r,at),explicitWriteDone:r.role==='write'&&key==='write-'+r.ticket&&result==='done'},at,result);
       }
     }
     open.clear();
@@ -200,6 +209,7 @@ export function project(snapshots, now, duration=WEEK) {
   const runs=completed.map(r=>({id:r.id,key:r.id,role:r.role,pipeline:r.pipeline,takenAt:Math.max(start,r.takenAt),end:r.end,result:r.result,
     ...(r.bench!==undefined?{bench:r.bench}:{}),...(r.runningAt!==undefined?{runningAt:Math.max(start,r.runningAt)}:{}),
     ...(r.place!==undefined?{place:r.place}:{}),...(r.ended>start?{began:Math.max(start,r.began),ended:Math.min(end,r.ended)}:{}),
+    ...(r.observedEnd>start?{observedStart:Math.max(start,r.observedStart),observedEnd:Math.min(end,r.observedEnd)}:{}),
     ...(r.relatedPipelines?{relatedPipelines:r.relatedPipelines}:{}),...(r.open?{open:true}:{})}));
   const result={start,end,observedThrough,runs,edges,observations:[],pipelines:[...pipelines.values()],
     ...(bench7Since!==null?{bench7Since}:{}),
@@ -225,7 +235,7 @@ export function validate(d) {
     ok(p.ticket===undefined||ticketId(p.ticket));ps.add(p.alias);
   }
   for(const r of d.runs){
-    ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open','relatedPipelines','place','began','ended']));
+    ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open','relatedPipelines','place','began','ended','observedStart','observedEnd']));
     ok(publicAlias(r.id,'E')&&r.key===r.id&&!ids.has(r.id)&&ROLES.has(r.role)&&ps.has(r.pipeline)&&RESULTS.has(r.result));
     ok(time(r.takenAt)&&time(r.end)&&r.takenAt>=d.start&&r.takenAt<=r.end&&r.end<=d.end);
     ok(r.role==='gate'?r.bench===undefined:benchId(r.role,r.bench,extended?7:6)&& (r.bench!==7||r.takenAt>=d.bench7Since));
@@ -233,6 +243,7 @@ export function validate(d) {
     ok(r.runningAt===undefined||(time(r.runningAt)&&r.runningAt>=r.takenAt&&r.runningAt<=r.end));
     ok(r.place===undefined||r.role!=='gate'&&r.role!=='merge'&&placeId(r.place));
     ok(r.began===undefined?r.ended===undefined:r.open===undefined&&time(r.began)&&time(r.ended)&&r.takenAt<=r.began&&r.began<r.ended&&r.ended<=r.end);
+    ok(r.observedStart===undefined?r.observedEnd===undefined:r.open===undefined&&r.runningAt!==undefined&&!['gate','merge'].includes(r.role)&&time(r.observedStart)&&time(r.observedEnd)&&r.takenAt<=r.observedStart&&r.observedStart<=r.runningAt&&r.observedStart<r.observedEnd&&r.observedEnd<=r.end);
     ok(r.open===undefined?r.result!=='in_progress':r.open===true&&r.result==='in_progress'&&r.end===d.observedThrough);
     ids.add(r.id);
   }

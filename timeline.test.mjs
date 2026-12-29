@@ -52,9 +52,12 @@ assert.ok(missing.unknown.every(u=>u.start===t(0)&&u.end===t(3)));
 const empty=project([],t(1),1000);
 assert.equal(empty.observedThrough,null);assert.equal(empty.unknown.length,7);
 // The times an agent gave, and its place. Another launch, a wrong token or no real length says nothing.
-const reported=(worked,extras={})=>{
+const reported=(worked,extras={},observedWork)=>{
   const a=run('write',1,1,{pr:undefined,ticket:'T-1234',token:'secret-token',place:2,...extras});
-  const d=project([snap(1,'take write-T-1234',{'write-T-1234':a}),{at:t(200),subject:'write-T-1234 done',state:{runs:{},worked}}],t(201),201_000);
+  const snapshots=[snap(1,'take write-T-1234',{'write-T-1234':a})];
+  if(extras.runningAt!==undefined)snapshots.push({at:extras.runningAt,subject:'running write-T-1234',state:{runs:{'write-T-1234':a}}});
+  snapshots.push({at:t(200),subject:'write-T-1234 done',state:{runs:{},worked,observedWork}});
+  const d=project(snapshots,t(201),201_000);
   assert.ok(!JSON.stringify(d).includes('secret-token'));
   return d.runs[0];
 };
@@ -66,10 +69,25 @@ assert.deepEqual([skewed.began,skewed.ended],[t(1),t(200)],'clocks that differ b
 for(const wrong of [undefined,{...worked,token:'other'},{...worked,id:'write-T-9999'},{...worked,ended:t(20)},{...worked,began:'soon'}]){
   const r=reported(wrong);assert.equal(r.began,undefined);assert.equal(r.ended,undefined);assert.equal(r.end,t(200));
 }
+// D-0010: a bounded observed lifecycle is not exact agent work.
+const observation={id:'write-T-1234',token:'secret-token',launchedAt:t(12),returnedAt:t(160)};
+const observed=reported(undefined,{runningAt:t(30)},observation);
+assert.deepEqual([observed.observedStart,observed.observedEnd,observed.began,observed.ended],[t(12),t(160),undefined,undefined]);
+const both=reported(worked,{runningAt:t(30)},observation);
+assert.deepEqual([both.observedStart,both.observedEnd,both.began,both.ended],[t(12),t(160),t(20),t(150)]);
+for(const wrong of [
+  {...observation,token:'other'},{...observation,id:'write-T-9999'},
+  {...observation,returnedAt:undefined},{...observation,launchedAt:t(31)},
+  {...observation,returnedAt:t(300)},{...observation,returnedAt:t(1)},
+]){
+  const r=reported(undefined,{runningAt:t(30)},wrong);
+  assert.equal(r.observedStart,undefined);assert.equal(r.observedEnd,undefined);assert.equal(r.began,undefined);
+}
+assert.equal(reported(undefined,{},observation).observedStart,undefined,'an unconfirmed launch cannot prove a lifecycle');
 assert.equal(reported(worked,{place:7}).place,undefined);
 assert.equal(project([snap(1,'take gate',{g:run('gate',1,undefined,{place:1})})],t(2),2000).runs[0].place,undefined);
 const oneRun=project([snap(1,'take a',{a:run('write',1,1,{place:1})}),snap(100,'a done',{})],t(101),101_000);
-for(const bad of [{place:0},{place:7},{began:t(5)},{ended:t(5)},{began:t(9),ended:t(5)},{began:t(0),ended:t(5)},{began:t(5),ended:t(101)}])
+for(const bad of [{place:0},{place:7},{began:t(5)},{ended:t(5)},{began:t(9),ended:t(5)},{began:t(0),ended:t(5)},{began:t(5),ended:t(101)},{observedStart:t(5)},{observedStart:t(5),observedEnd:t(9)},{runningAt:t(6),observedStart:t(7),observedEnd:t(9)},{runningAt:t(6),observedStart:t(5),observedEnd:t(101)}])
   assert.throws(()=>validate({...oneRun,runs:[{...oneRun.runs[0],...bad}]}),JSON.stringify(bad));
 console.log('Public timeline fixtures passed.');
 // Exercise the real Git reader, including UTF-8 byte lengths and the pre-window seed.
