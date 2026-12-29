@@ -84,6 +84,20 @@ for(const wrong of [
   assert.equal(r.observedStart,undefined);assert.equal(r.observedEnd,undefined);assert.equal(r.began,undefined);
 }
 assert.equal(reported(undefined,{},observation).observedStart,undefined,'an unconfirmed launch cannot prove a lifecycle');
+// The producer normalizes a same-second Unix timestamp to the millisecond reservation.
+const fractionalTaken=t(1)+750;
+const fractionalRun=run('write',1,1,{takenAt:fractionalTaken,runningAt:t(4),token:'private'});
+const fractionalObservation={id:'writer',token:'private',launchedAt:fractionalTaken,returnedAt:t(8)};
+const fractional=project([snap(1,'take writer',{writer:fractionalRun}),snap(4,'running writer',{writer:fractionalRun}),
+ {at:t(10),subject:'writer done',state:{runs:{},observedWork:fractionalObservation}}],t(11),11_000).runs[0];
+assert.deepEqual([fractional.takenAt,fractional.observedStart,fractional.observedEnd],[fractionalTaken,fractionalTaken,t(8)]);
+// If the window begins within the bound, both start and running receipt clamp to its edge.
+const beforeWindow=run('write',1,1,{token:'private',runningAt:t(30)});
+const clipped=project([snap(1,'take writer',{writer:beforeWindow}),snap(30,'running writer',{writer:beforeWindow}),
+ {at:t(200),subject:'writer done',state:{runs:{},observedWork:{...observation,id:'writer',token:'private'}}}],t(201),100_000).runs[0];
+assert.deepEqual([clipped.takenAt,clipped.runningAt,clipped.observedStart,clipped.observedEnd],[t(101),t(101),t(101),t(160)]);
+assert.equal(clipped.began,undefined);
+
 assert.equal(reported(worked,{place:7}).place,undefined);
 assert.equal(project([snap(1,'take gate',{g:run('gate',1,undefined,{place:1})})],t(2),2000).runs[0].place,undefined);
 const oneRun=project([snap(1,'take a',{a:run('write',1,1,{place:1})}),snap(100,'a done',{})],t(101),101_000);

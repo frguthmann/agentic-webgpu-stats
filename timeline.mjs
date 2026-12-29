@@ -54,6 +54,7 @@ function workOf(worked,key,r,at){
 }
 // Coordinator observations are an elapsed lifecycle bound, never exact work. The exact
 // launch token and an independently confirmed start must agree with the closed run.
+// D-0010's producer clamps a floored same-second launch to the reservation's millisecond time.
 function observedOf(worked,key,r,at){
   if(!worked||worked.id!==key||r.token===null||worked.token!==r.token||r.runningAt===undefined||
     ['gate','merge'].includes(r.role)||!time(worked.launchedAt)||!time(worked.returnedAt)||
