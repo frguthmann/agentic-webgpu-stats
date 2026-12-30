@@ -8,13 +8,13 @@ Read `summary.json` first (about 60 KB): it answers most questions. `../timeline
 Dates are ISO 8601 in UTC. Fields that end in `Min` are minutes.
 - `generatedAt`: when the data was read. Older than 3 hours means that the refresh is broken.
 - `periods.last6h`, `periods.last24h`, `periods.all`: totals for each bench. A bench can hold several agents at once; that time counts once.
-  - `activeMin`: work, between the times that the agent gave (`began`, `ended`), else from the reported start to the recorded end. `launchMin`: the place was held without recorded work. For a run with `began`, that is real waiting, before and after the work. Without exact times, summary work starts at the reported start; the page shows an upper bound over the reservation only when a start or explicit work outcome was recorded. When `observedStart` and `observedEnd` are available, the page instead uses that narrower coordinator-observed lifecycle bound; it is still included in unknown exact times. Exact `began`/`ended` take precedence. An agent reservation with neither evidence and result ended or in_progress is shown separately as unconfirmed (ended or still pending), in waiting rather than busy time. Overlapping work counts once per agent row; exact work takes precedence over estimated work and equal-evidence overlaps are shared across task categories. `unknownMin`: a run was open during a gap of more than 10 minutes in the journal.
+  - `activeMin`: recorded activity, including `activeUpperBoundMin` (a subset, not an additional duration). Exact agent work uses `began` and `ended`; a confirmed completed gate uses its recorded running interval. An optional coordinator-observed lifecycle uses `observedStart` and `observedEnd` as an upper bound, not exact work. With neither, a confirmed or completed agent reservation is an upper bound over the whole held interval; the coordinator's `runningAt` receipt is not an agent work start. An unconfirmed reservation with no explicit work outcome counts as waiting, not active. Open and inconclusive machine intervals outside gaps remain bounds. `launchMin`: the remaining held time without recorded work. `unknownMin`: held time obscured by journal gaps, except for independently witnessed activity on the same bench. Exact work and observed lifecycle evidence are not erased by journal silence. A bench can be shared: proof of one agent's waiting is not proof of another agent's activity.
   - `emptyMin`, `emptyByCauseMin`: no work, by cause (list below).
   - `francoisMin`: time during which at least one PR waited for the owner, François.
   - `failures`: failed and answered reviews and gates. `rules` counts each rule id that failed.
 - `openWaits`: what waits for François now. Act on this first.
 - `silences`: 45 minutes or more without any step of the loop. `wanted` is true when a known stop falls inside it; false means that the cause is unknown.
-- `tickets`: newest first. `totalMin` = `workMin` + `launchMin` + `francoisMin` + `silentMin` + `otherWaitMin`. `sentBack` counts attempts refused because something else held the files.
+- `tickets`: newest first. `totalMin` = `workMin` + `launchMin` + `francoisMin` + `silentMin` + `otherWaitMin`. `workUpperBoundMin` is the part of `workMin` that is an elapsed upper bound rather than exact work or a confirmed completed gate interval. `sentBack` counts attempts refused because something else held the files.
 
 ## ../timeline.json
 Times are milliseconds since 1970, UTC. `observedThrough` is the last step of the journal: nothing is known after it. Runs on the same bench can overlap: writers and fixers share benches 1, 2 and 7, and there can be two spec reviewers and two rule reviewers. `bench` is therefore not the number of an agent. `place` is: 1 to 6, one for each agent at work at once. The page puts a run without `place` in the first free of six rows.
@@ -29,11 +29,11 @@ Same ids and times as timeline.json. Written in the same hourly run.
 - `runs`: by run `id`. `why` explains a failure: `rules`, number of `unmet` criteria, or the `step` of the gate. An empty `rules` or `unmet: 0` means that the review could not be read. `answer: blocked` means that the agent sent the ticket back.
 - `waits`: PRs that need François. `kind`: approval (protected file), check (visual check), stuck (failed 3 rounds; not counted as his wait). `answered`: his answer ended it.
 - `empty`: `bench` (version 1: 7 is the gate; version 2: 7 is implementer 3, 8 is the gate), `from`, `to`, `cause`, `by` (PRs or tickets that hold the files), `tickets` (ready tickets held).
-- `edges`: the handoffs around fixes and his answers (`wait` is the `key` of a wait). `pipelines`: the tickets, in milliseconds.
+- `edges`: the handoffs around fixes and his answers (`wait` is the `key` of a wait). `pipelines`: the tickets, in milliseconds. Optional `workUpperBound` is a subset of `work`, never added to it; older feeds without it are estimates.
 - `causesKnown`: false when the loop's console could not be read. Then `waits` is empty and most causes are "unknown".
 
 ## Causes of an empty bench
 francois: more than half of the ready tickets need files of a PR that waits for François. files: the ready tickets need files of other open work. limit: too many open PRs. stock: enough tickets are ready, so the planner rests. nothing: no work of this kind. turn: the loop has not looked again yet. stopped: a known stop, noted by hand. silent: the loop wrote nothing, cause unknown.
 
 ## Limits
-Without `began`, a start can be reported late: real work is longer than `activeMin` and the launch shorter. Reasons are ids and counts only; the text is in the private PR.
+Without exact agent times, the estimated active portion is a bound rather than a measured duration. Do not equate reported starts or journal receipts with real work. Reasons are ids and counts only; the text is in the private PR.

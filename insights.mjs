@@ -210,8 +210,53 @@ export function edgesFrom(runs, waits) {
 }
 
 /** When an agent worked: the times it gave, else from the reported start to the recorded end. */
-const workStart = (run) => run.began ?? run.runningAt;
-const workEnd = (run) => run.ended ?? run.end;
+// The coordinator's receipt time is not an agent's work start. Use exact
+// agent times first, then an observed lifecycle, then a confirmed reservation
+// as an explicit upper bound (the same evidence as the public agent row).
+const measured = (r) => r.began !== undefined && r.ended !== undefined;
+const observed = (r) => !measured(r) && r.observedStart !== undefined && r.observedEnd !== undefined;
+const confirmedGate = (r) => r.role === 'gate' && r.runningAt !== undefined && ['passed', 'failed'].includes(r.result);
+const machine = (r) => ['gate', 'merge'].includes(r.role);
+function workSpan(r) {
+  if (measured(r)) return [r.began, r.ended];
+  if (observed(r)) return [r.observedStart, r.observedEnd];
+  if (machine(r)) return r.runningAt === undefined ? null : [r.runningAt, r.end];
+  return r.runningAt !== undefined || ['done', 'passed', 'failed'].includes(r.result) ? [r.takenAt, r.end] : null;
+}
+const isKnownWork = (r) => measured(r) || confirmedGate(r);
+const witnessesWork = (r) => isKnownWork(r) || observed(r);
+
+function combined(periods) {
+  const out = [];
+  for (const [a,b] of periods.filter(([a,b]) => b>a).toSorted((x,y) => x[0]-y[0])) {
+    const last=out.at(-1);
+    if(last && a<=last[1]) last[1]=Math.max(last[1],b);
+    else out.push([a,b]);
+  }
+  return out;
+}
+/** Remove exactly the witnessed part of a gap. Other benches / tickets remain unknown. */
+function without(periods, covered) {
+  const covers=combined(covered), out=[];
+  let i=0;
+  for(const [a,b] of combined(periods)) {
+    let cursor=a;
+    while(i<covers.length && covers[i][1]<=a)i++;
+    for(let j=i;j<covers.length && covers[j][0]<b;j++) {
+      const [x,y]=covers[j];
+      if(x>cursor)out.push([cursor,Math.min(x,b)]);
+      cursor=Math.max(cursor,y);
+      if(cursor>=b)break;
+    }
+    if(cursor<b)out.push([cursor,b]);
+  }
+  return out;
+}
+const workSpans = (runs, predicate = () => true) =>
+  runs.filter(predicate).map(workSpan).filter(Boolean);
+const hiddenSpans = (runs, unknown) =>
+  runs.flatMap((run) => (unknown.get(run.bench) ?? []).map((u) =>
+    [Math.max(u.start, run.takenAt), Math.min(u.end, run.end)])).filter(([a,b]) => b>a);
 
 /** One line per ticket or PR: where its time went. */
 export function pipelinesFrom({ runs, waits, unknown, pulls, now, info }) {
@@ -234,21 +279,26 @@ export function pipelinesFrom({ runs, waits, unknown, pulls, now, info }) {
     const end = merged ?? (pull?.closedAt || Math.max(...list.map((run) => run.end), pull ? now : 0));
     // Each moment counts once, for the first of these that explains it.
     const within = (periods) => periods.map(([a, b]) => [Math.max(a, start), Math.min(b, end)]).filter(([a, b]) => b > a);
+    const hidden=without(within(hiddenSpans(list,unknown)),within(workSpans(list,witnessesWork)));
+    const knownWork=within(workSpans(list,isKnownWork));
     const layers = [
-      list.flatMap((run) => (unknown.get(run.bench) ?? []).map((u) => [Math.max(u.start, run.takenAt), Math.min(u.end, run.end)])).filter(([a, b]) => b > a),
-      list.filter(workStart).map((run) => [workStart(run), workEnd(run)]),
-      // With the real times, the rest of a run is waiting, so it falls in `other`.
-      list.filter((run) => run.began === undefined).map((run) => [run.takenAt, run.runningAt ?? run.end]),
+      hidden,
+      within(workSpans(list)),
+      // Exact and observed lifecycle waiting stays in `other`. An unconfirmed
+      // reservation is waiting, as is dispatch preparation for a machine.
+      list.filter((run) => !workSpan(run) || machine(run))
+        .map((run) => [run.takenAt, run.runningAt ?? run.end]),
       waits.filter((w) => w.pr === pr && w.kind !== 'stuck').map((w) => [w.from, w.to]),
     ].map(within);
     const upTo = layers.map((_, i) => union(layers.slice(0, i + 1).flat()));
     const [silent, work, launch, francois] = upTo.map((ms, i) => ms - (upTo[i - 1] ?? 0));
+    const workUpperBound = Math.max(0, work - union(without(knownWork,hidden)));
     const total = Math.max(0, end - start);
     const count = (role, result) => list.filter((run) => run.role === role && (!result || run.result === result)).length;
     return {
       ...{ pipeline: alias, name: ticket ?? `#${pr}`, pr, ticket: ticket ?? null, title: pull?.title ?? null },
       ...{ state: merged ? 'merged' : pull?.closedAt ? 'closed' : pull ? 'open' : 'no PR', start, end },
-      ...{ total, work, launch, francois, silent, other: total - upTo.at(-1) },
+      ...{ total, work, workUpperBound, launch, francois, silent, other: total - upTo.at(-1) },
       sentBack: all.filter((run) => run.role === 'write' && run.answer === 'blocked').length,
       ...{ fixes: count('fix', 'done'), failedReviews: count('spec', 'failed') + count('rule', 'failed'), failedGates: count('gate', 'failed') },
     };
@@ -313,21 +363,23 @@ function summaryFrom({ runs, waits, empty, silences, pipelines, unknown, extende
     benches: (extended?[...NAMES.slice(0,6),'implementer 3',NAMES[6]]:NAMES).map((name, i) => {
       const bench=!extended&&i===6?8:i+1;
       const mine = runs.filter((run) => run.bench === bench);
-      // Where the journal has a gap, nobody knows whether an agent works: that time is apart.
-      const gaps = unknown.get(bench) ?? [];
+      // Raw journal gaps survive unless this bench has stronger positive
+      // evidence for the same interval. A shared bench is not proved active
+      // merely because an exact-timed agent held its reservation there.
       const cut = (periods) => periods.map(([a, b]) => [Math.max(a, from), Math.min(b, to)]).filter(([a, b]) => b > a);
-      const hidden = cut(mine.flatMap((run) => gaps.map((u) => [Math.max(u.start, run.takenAt), Math.min(u.end, run.end)])));
-      // Two agents on one bench count once, and work goes before a place that is only held.
-      const working = [...hidden, ...cut(mine.map((run) => [workStart(run) ?? run.end, workEnd(run)]))];
-      const taken = [...working, ...cut(mine.map((run) => [run.takenAt, run.end]))];
+      const hidden = without(cut(hiddenSpans(mine,unknown)),cut(workSpans(mine,witnessesWork)));
+      const working = without(cut(workSpans(mine)),hidden);
+      const exact = without(cut(workSpans(mine,isKnownWork)),hidden);
+      const taken = cut(mine.map((run) => [run.takenAt, run.end]));
       const causes = {};
       for (const e of empty)
         if (e.bench === bench) causes[e.cause] = (causes[e.cause] ?? 0) + overlap(from, to, e.from, e.to);
       const why = Object.entries(causes).filter(([, ms]) => ms > 0).toSorted((a, b) => b[1] - a[1]);
       return {
         bench: name,
-        activeMin: minutes(union(working) - union(hidden)),
-        launchMin: minutes(union(taken) - union(working)),
+        activeMin: minutes(union(working)),
+        activeUpperBoundMin: minutes(Math.max(0,union(working)-union(exact))),
+        launchMin: minutes(Math.max(0,union(taken)-union(working)-union(hidden))),
         unknownMin: minutes(union(hidden)),
         emptyMin: minutes(sum(why.map(([, ms]) => ms))),
         emptyByCauseMin: Object.fromEntries(why.map(([cause, ms]) => [cause, minutes(ms)])),
@@ -344,7 +396,7 @@ function summaryFrom({ runs, waits, empty, silences, pipelines, unknown, extende
     silences: silences.map((s) => ({ from: iso(s.from), to: iso(s.to), minutes: minutes(s.to - s.from), wanted: s.wanted })),
     tickets: pipelines.map((p) => ({
       ...{ name: p.name, pr: p.pr, title: p.title, state: p.state, start: iso(p.start), end: iso(p.end) },
-      ...{ totalMin: minutes(p.total), workMin: minutes(p.work), launchMin: minutes(p.launch), francoisMin: minutes(p.francois), silentMin: minutes(p.silent), otherWaitMin: minutes(p.other) },
+      ...{ totalMin: minutes(p.total), workMin: minutes(p.work), workUpperBoundMin: minutes(p.workUpperBound), launchMin: minutes(p.launch), francoisMin: minutes(p.francois), silentMin: minutes(p.silent), otherWaitMin: minutes(p.other) },
       ...{ sentBack: p.sentBack, fixes: p.fixes, failedReviews: p.failedReviews, failedGates: p.failedGates },
     })),
   };

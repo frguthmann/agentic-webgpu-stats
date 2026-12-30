@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
 import { validateInsights } from './validate-insights.mjs';
 import { failureFrom, insightsFrom, readReply, union } from './insights.mjs';
 
@@ -90,8 +92,10 @@ test('counts only the time that an agent gave as work, and the rest of its place
   Object.assign(exact.timeline.runs[0], { began: at(2), ended: at(7) });
   const { data, summary } = insightsFrom(exact), [first] = summary.periods.all.benches, [p] = data.pipelines, [before] = insightsFrom(facts()).data.pipelines;
   assert.deepEqual([first.activeMin, first.launchMin, first.emptyMin], [5, 5, 60]);
-  assert.equal(before.work - p.work, 4 * MINUTE);
-  assert.equal(before.launch - p.launch, 1 * MINUTE);
+  assert.equal(before.work - p.work, 5 * MINUTE);
+  assert.equal(before.launch - p.launch, 0);
+  assert.equal(first.activeUpperBoundMin,0);
+  assert.equal(before.workUpperBound - p.workUpperBound,10 * MINUTE);
   assert.equal(p.work + p.launch + p.francois + p.silent + p.other, p.total);
 });
 
@@ -104,7 +108,8 @@ test('third implementer and gate have separate insights, with no invented pre-tr
   assert.equal(data.empty.some(e=>e.bench===7&&e.from<at(10)),false);
   assert.equal(data.empty.some(e=>e.bench===8&&e.from<at(10)),true);
   assert.equal(summary.periods.all.benches[6].bench,'implementer 3');
-  assert.equal(summary.periods.all.benches[6].activeMin,3);
+  assert.equal(summary.periods.all.benches[6].activeMin,5);
+  assert.equal(summary.periods.all.benches[6].activeUpperBoundMin,5);
   assert.equal(summary.periods.all.benches[7].bench,'gate');
   assert.equal(summary.periods.all.benches[7].activeMin,3);
   assert.equal(insightsFrom(facts()).data.version,1);
@@ -136,8 +141,9 @@ test('counts two agents on one bench once, and never calls that bench empty', ()
   two.timeline.runs.push({ ...run('fix', 1, 2, 4, 6, 'done'), id: 'fix', key: 'fix' });
   const { data, summary } = insightsFrom(two);
   const [first] = summary.periods.all.benches;
-  assert.equal(first.activeMin, 9);
-  assert.equal(first.launchMin, 1);
+  assert.equal(first.activeMin, 10);
+  assert.equal(first.activeUpperBoundMin, 10);
+  assert.equal(first.launchMin, 0);
   assert.equal(first.activeMin + first.launchMin + first.unknownMin + first.emptyMin, 70);
   assert.equal(data.empty.some((e) => e.bench === 1 && e.from < at(10)), false);
 });
@@ -145,4 +151,67 @@ test('counts two agents on one bench once, and never calls that bench empty', ()
 test('reads a request for his authorization as a wait', () => {
   const { waits } = readReply('OWNER PR #8: fix-8-aa blocked: Owner authorization required for one full gate retry.');
   assert.deepEqual(waits, [{ pr: 8, kind: 'approval' }]);
+});
+
+test('retains witnessed work across journal gaps, distinguishing observed lifecycle bounds', () => {
+  const f=facts();
+  f.pulls=[]; f.replies=[]; f.reviews=new Map();
+  f.timeline.runs=[
+    {...run('write',1,0,3,20,'done'),began:at(1),ended:at(19)},
+    {...run('spec',4,20,22,30,'passed'),observedStart:at(21),observedEnd:at(29)},
+    run('gate',undefined,30,31,45,'passed'),
+  ];
+  f.timeline.unknown=[
+    {bench:1,start:at(2),end:at(18)},
+    {bench:4,start:at(23),end:at(27)},
+    {bench:7,start:at(31),end:at(44)},
+  ];
+  const {data,summary}=insightsFrom(f), bs=summary.periods.all.benches;
+  assert.deepEqual([bs[0].activeMin,bs[0].activeUpperBoundMin,bs[0].unknownMin],[18,0,0]);
+  assert.deepEqual([bs[3].activeMin,bs[3].activeUpperBoundMin,bs[3].unknownMin],[8,8,0]);
+  assert.deepEqual([bs[6].activeMin,bs[6].activeUpperBoundMin,bs[6].unknownMin],[14,0,0]);
+  const [p]=data.pipelines,[ticket]=summary.tickets;
+  assert.deepEqual([p.work,p.workUpperBound,p.silent,p.launch,p.other],
+    [40*MINUTE,8*MINUTE,0,MINUTE,4*MINUTE]);
+  assert.deepEqual([ticket.workMin,ticket.workUpperBoundMin,ticket.silentMin],[40,8,0]);
+  assert.equal(p.work+p.launch+p.francois+p.silent+p.other,p.total);
+  assert.equal(validateInsights(data,f.timeline),data);
+  // New bound is a subset and only a number: older feeds without it still validate.
+  assert.throws(()=>validateInsights({...data,pipelines:[{...p,workUpperBound:p.work+1}]},f.timeline),/Rejected public insights/);
+  assert.throws(()=>validateInsights({...data,pipelines:[{...p,workUpperBound:'private'}]},f.timeline),/Rejected public insights/);
+  const old={...p};delete old.workUpperBound;
+  assert.equal(validateInsights({...data,pipelines:[old]},f.timeline).pipelines[0].workUpperBound,undefined);
+});
+
+test('one proven activity does not establish a second agent or manufacture exact legacy times', () => {
+  const f=facts();f.pulls=[];f.replies=[];f.reviews=new Map();
+  f.timeline.runs=[
+    {...run('write',1,0,3,10,'done'),began:at(2),ended:at(8)},
+    run('fix',1,0,5,10,'done'),
+    {...run('planner',3,0,0,10,'ended'),runningAt:undefined},
+    {...run('spec',4,10,12,20,'ended'),observedStart:undefined,observedEnd:undefined},
+  ];
+  f.timeline.unknown=[{bench:1,start:at(1),end:at(9)},{bench:4,start:at(12),end:at(19)}];
+  const {data,summary}=insightsFrom(f);const bs=summary.periods.all.benches;
+  assert.deepEqual([bs[0].activeMin,bs[0].activeUpperBoundMin,bs[0].unknownMin],[8,2,2]);
+  assert.deepEqual([bs[2].activeMin,bs[2].launchMin],[0,10]);
+  assert.deepEqual([bs[3].activeMin,bs[3].activeUpperBoundMin,bs[3].unknownMin],[3,3,7]);
+  const [p]=data.pipelines;
+  assert.equal(p.work+p.launch+p.francois+p.silent+p.other,p.total);
+  assert.equal(p.workUpperBound,5*MINUTE);
+});
+
+test('ticket table labels bounded and legacy estimates without presenting them as exact work', () => {
+  const el=(_tag,text='')=>({textContent:text,children:[],style:{},append(...nodes){this.children.push(...nodes)},replaceChildren(){this.children=[]},addEventListener(){}});
+  const ids={tickets:el('tbody'),more:el('button')};
+  const ctx={el,$:id=>ids[id],T:en=>en,dur:ms=>ms/MINUTE+' min',start:at(0),end:at(10),pipeline:null,
+    TASK_COLORS:{machine:'#aaa'},COL:{w:'#bbb',e:'#ccc'},UNKNOWN_FILL:'#ddd'};
+  runInNewContext(readFileSync(new URL('./site/timeline/insights.js',import.meta.url),'utf8'),ctx);
+  const p={pipeline:'P1',ticket:'T-0001',pr:7,start:at(0),end:at(10),state:'open',total:10*MINUTE,
+    work:7*MINUTE,launch:0,francois:0,silent:0,other:3*MINUTE,fixes:0,failedReviews:0,failedGates:0};
+  ctx.data={version:2,pipelines:[p,{...p,workUpperBound:2*MINUTE},{...p,workUpperBound:0}]};
+  runInNewContext('setInsights(data);showTickets()',ctx);
+  const cells=ids.tickets.children.map(tr=>tr.children[4]);
+  assert.deepEqual(cells.map(c=>c.textContent),['≈ 7 min','≤ 7 min','7 min']);
+  assert.match(cells[1].title,/2 min/);
 });

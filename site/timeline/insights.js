@@ -105,7 +105,10 @@ function showTickets(){
   bar.className='meter';for(const [k,color] of [['work',TASK_COLORS.machine],['launch',COL.w],['francois',CAUSE_COLORS.francois],['silent',UNKNOWN_FILL],['other',COL.e]]){const part=el('i');part.style.width=100*p[k]/Math.max(1,p.total)+'%';part.style.background=color;bar.append(part)}
   split.append(bar);
   const state=p.state==='no PR'&&p.sentBack?T('Sent back','Renvoyé'):{merged:T('Merged','Fusionné'),open:T('Open','Ouvert'),closed:T('Closed','Fermé'),'no PR':T('No PR yet','Pas de PR')}[p.state];
-  tr.append(name,el('td',state),el('td',dur(p.total)),split,el('td',dur(p.work)),el('td',p.francois?dur(p.francois):'–'),el('td',String(p.fixes)),el('td',String(p.failedReviews+p.failedGates)));
+  const work=el('td',(p.workUpperBound===undefined?'≈ ':p.workUpperBound>0?'≤ ':'')+dur(p.work));
+  if(p.workUpperBound===undefined)work.title=T('Legacy estimate; exact work may be unknown','Estimation historique ; travail exact parfois inconnu');
+  else if(p.workUpperBound>0)work.title=T('Of this time, an upper bound: ','Dont une borne haute : ')+dur(p.workUpperBound);
+  tr.append(name,el('td',state),el('td',dur(p.total)),split,work,el('td',p.francois?dur(p.francois):'–'),el('td',String(p.fixes)),el('td',String(p.failedReviews+p.failedGates)));
   const go=()=>{selectPipeline(p.pipeline);$('traceShell').scrollIntoView({block:'center',behavior:'smooth'})};
   tr.addEventListener('click',go);tr.addEventListener('keydown',ev=>{if(ev.key==='Enter')go()});body.append(tr)
  }
