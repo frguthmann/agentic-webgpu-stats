@@ -8,6 +8,7 @@ const WEEK = 7 * 86_400_000;
 const MAX_GAP = 600_000;
 const ROLES = new Set(['planner','write','fix','spec','rule','gate','merge']);
 const RESULTS = new Set(['passed','failed','done','merged','ended','in_progress']);
+const GATE_KINDS = new Set(['targeted','full','shadow','plan']);
 const KINDS = new Set(['review_to_gate','passed_to_merge','publish_to_review']);
 const ticketId = x => typeof x === 'string' && /^T-[0-9]{4}$/.test(x);
 const positive = x => Number.isSafeInteger(x) && x > 0;
@@ -37,6 +38,28 @@ function dailyResult(state,key,r,at) {
     a.at<r.runningAt||a.at>at+999) return 'ended';
   return a.result==='pass'?'passed':a.result==='fail'?'failed':'ended';
 }
+// A reservation records its intended qualification. A matching terminal witness
+// can supersede that classification (e.g. a targeted attempt escalated to full).
+// Only the bounded kind is emitted; tree and digest are private correlation fields.
+function gateKind(r) {
+  if(r.role!=='gate')return undefined;
+  if(r.daily===true)return 'full';
+  if(r.plan===true)return 'plan';
+  const q=r.qualification;
+  if(q?.mode==='shadow'&&q.effective==='targeted')return 'shadow';
+  if(q?.effective==='full'&&['targeted','shadow'].includes(q.mode))return 'full';
+  if(q?.mode==='targeted'&&q.effective==='targeted')return 'targeted';
+  return undefined;
+}
+function terminalGateKind(state,key,r) {
+  if(r.role!=='gate'||r.daily||r.gateKind==='plan')return r.gateKind;
+  const event=state.gateEvent,q=event?.qualification;
+  if(event?.id!==key||!q||!r.qualTree||!r.qualDigest||q.tree!==r.qualTree||q.digest!==r.qualDigest)return r.gateKind;
+  if(q.mode==='shadow'&&q.targeted&&q.full)return 'shadow';
+  if(q.full&&q.effective==='full')return 'full';
+  if(q.targeted&&q.effective==='targeted'&&!q.full)return 'targeted';
+  return r.gateKind;
+}
 function readRun(r, at) {
   if (!r || !ROLES.has(r.role) || !time(r.takenAt) || r.takenAt>at) return null;
   if (r.role!=='gate' && !benchId(r.role,r.bench)) return null;
@@ -52,7 +75,9 @@ function readRun(r, at) {
     takenAt:r.takenAt,runningAt,bench,pr,ticket,place:r.role!=='gate'&&r.role!=='merge'&&placeId(r.place)?r.place:undefined,
     token:typeof r.token==='string'?r.token:null,
     daily:r.role==='gate'&&r.daily===true&&pr===undefined&&ticket===undefined&&Array.isArray(r.members)&&r.members.length===0&&typeof r.tip==='string'&&typeof r.tree==='string',
-    tip:typeof r.tip==='string'?r.tip:null,
+    tip:typeof r.tip==='string'?r.tip:null,gateKind:gateKind(r),
+    qualTree:typeof r.qualification?.tree==='string'?r.qualification.tree:null,
+    qualDigest:typeof r.qualificationDigest==='string'?r.qualificationDigest:null,
     // These are private matching fields, stripped before serialization.
     head:typeof r.head==='string'?r.head:null,tree:typeof r.tree==='string'?r.tree:null,members};
 }
@@ -118,7 +143,7 @@ export function project(snapshots, now, duration=WEEK) {
     for(const [key,r] of open){
       if(next.get(key)?.id!==r.id) {
         const result=r.daily?dailyResult(snapshot.state,key,r,at):terminal(snapshot.subject??'',key);
-        finish({...r,...workOf(snapshot.state.worked,key,r,at),...observedOf(snapshot.state.observedWork,key,r,at),explicitWriteDone:r.role==='write'&&key==='write-'+r.ticket&&result==='done'},at,result);
+        finish({...r,gateKind:terminalGateKind(snapshot.state,key,r),...workOf(snapshot.state.worked,key,r,at),...observedOf(snapshot.state.observedWork,key,r,at),explicitWriteDone:r.role==='write'&&key==='write-'+r.ticket&&result==='done'},at,result);
       }
     }
     open.clear();
@@ -222,7 +247,7 @@ export function project(snapshots, now, duration=WEEK) {
     ...(r.bench!==undefined?{bench:r.bench}:{}),...(r.runningAt!==undefined?{runningAt:Math.max(start,r.runningAt)}:{}),
     ...(r.place!==undefined?{place:r.place}:{}),...(r.ended>start?{began:Math.max(start,r.began),ended:Math.min(end,r.ended)}:{}),
     ...(r.observedEnd>start?{observedStart:Math.max(start,r.observedStart),observedEnd:Math.min(end,r.observedEnd)}:{}),
-    ...(r.relatedPipelines?{relatedPipelines:r.relatedPipelines}:{}),...(r.daily?{daily:true}:{}),...(r.open?{open:true}:{})}));
+    ...(r.relatedPipelines?{relatedPipelines:r.relatedPipelines}:{}),...(r.daily?{daily:true}:{}),...(r.gateKind?{gateKind:r.gateKind}:{}),...(r.open?{open:true}:{})}));
   const result={start,end,observedThrough,runs,edges,observations:[],pipelines:[...pipelines.values()],
     ...(bench7Since!==null?{bench7Since}:{}),
     unknown:bench7Since!==null?compact:compact.map(u=>u.bench===8?{...u,bench:7}:u)};
@@ -247,11 +272,12 @@ export function validate(d) {
     ok(p.ticket===undefined||ticketId(p.ticket));ps.add(p.alias);
   }
   for(const r of d.runs){
-    ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open','relatedPipelines','place','began','ended','observedStart','observedEnd','daily']));
+    ok(allowed(r,['id','key','role','pipeline','takenAt','end','result','bench','runningAt','open','relatedPipelines','place','began','ended','observedStart','observedEnd','daily','gateKind']));
     ok(publicAlias(r.id,'E')&&r.key===r.id&&!ids.has(r.id)&&ROLES.has(r.role)&&ps.has(r.pipeline)&&RESULTS.has(r.result));
     ok(time(r.takenAt)&&time(r.end)&&r.takenAt>=d.start&&r.takenAt<=r.end&&r.end<=d.end);
     ok(r.role==='gate'?r.bench===undefined:benchId(r.role,r.bench,extended?7:6)&& (r.bench!==7||r.takenAt>=d.bench7Since));
     ok(r.daily===undefined||(r.daily===true&&r.role==='gate'&&r.relatedPipelines===undefined&&d.pipelines.some(p=>p.alias===r.pipeline&&p.pr===undefined&&p.ticket===undefined)));
+    ok(r.gateKind===undefined||(r.role==='gate'&&GATE_KINDS.has(r.gateKind)&&(!r.daily||r.gateKind==='full')));
     ok(r.relatedPipelines===undefined||r.role==='gate'&&Array.isArray(r.relatedPipelines)&&r.relatedPipelines.length>0&&new Set(r.relatedPipelines).size===r.relatedPipelines.length&&r.relatedPipelines.every(p=>p!==r.pipeline&&ps.has(p)));
     ok(r.runningAt===undefined||(time(r.runningAt)&&r.runningAt>=r.takenAt&&r.runningAt<=r.end));
     ok(r.place===undefined||r.role!=='gate'&&r.role!=='merge'&&placeId(r.place));

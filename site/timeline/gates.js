@@ -35,7 +35,7 @@ function gateQualifications(data, from, to, insights) {
   if(gate.end<from||gate.end>to)continue;
   const count=gate.result==='failed'?0:gate.result==='passed'&&known?prs.length:null;
   const merged=gate.result==='passed'?prs.filter(pr=>mergesByGate.get(gate.key)?.has(pr)):[];
-  rows.push({key:gate.key,at:gate.end,result:gate.result,prs,repeated,count,merged,...(gate.daily?{daily:true}:{})});
+  rows.push({key:gate.key,at:gate.end,result:gate.result,prs,repeated,count,merged,...(gate.daily?{daily:true}:{}),...(gate.gateKind?{gateKind:gate.gateKind}:{})});
  }
  return rows;
 }

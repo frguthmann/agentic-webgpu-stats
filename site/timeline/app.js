@@ -5,9 +5,12 @@ let lang='en';
 const T=(en,fr)=>lang==='fr'?fr:en, dec=n=>String(n).replace('.',lang==='fr'?',':'.');
 let labels;
 function translatedLabels(){
- labels=lang==='fr'?{fix:'Correction',write:'Implémentation',planner:'Planification',spec:'Revue spéc.',rule:'Revue règles',merge:'Merge',gate:'Gate complet'}:{fix:'Fix',write:'Implementation',planner:'Planning',spec:'Spec review',rule:'Rule review',merge:'Merge',gate:'Full gate'};
+ labels=lang==='fr'?{fix:'Correction',write:'Implémentation',planner:'Planification',spec:'Revue spéc.',rule:'Revue règles',merge:'Merge',gate:'Gate'}:{fix:'Fix',write:'Implementation',planner:'Planning',spec:'Spec review',rule:'Rule review',merge:'Merge',gate:'Gate'};
 }
 translatedLabels();
+const gateKindLabels=r=>({targeted:T('Targeted gate','Gate partiel'),full:T('Full gate','Gate complet'),shadow:T('Shadow gate (full + targeted)','Gate shadow (full + partiel)'),plan:T('Plan gate','Gate de plan')}[r.gateKind]||T('Gate (type unknown)','Gate (type inconnu)'));
+const taskLabel=r=>r.role==='gate'?gateKindLabels(r):labels[r.role];
+const gateBadge=r=>({targeted:'P',full:'F',shadow:'S',plan:'Plan'}[r.gateKind]||'?');
 // The color of a block says what the agent does. Red is kept for failures. These colors stay apart for color-blind readers
 // too, so check them again before you change one (unknown time is hatched for that reason).
 const TASK_COLORS={write:'#52d6a5',fix:'#e06fb8',review:'#5b9df5',planner:'#e8e2f5',machine:'#8fa3b5'};
@@ -140,7 +143,7 @@ function partsFor(r,gaps=unknownFor(slot(r))){
 }
 const isWork=([,,k])=>k==='a';
 const isOfferPiece=([,,k])=>k==='o'||k==='p';
-const pieceLabel=(r,k)=>r.daily&&k==='a'?T('Daily main qualification','Qualification quotidienne de main'):r.role==='gate'&&k==='w'?T('Gate waiting to start','Gate en attente de démarrage'):isObserved(r)?(k==='a'?labels[r.role]+' · '+T('Observed lifecycle (work unknown)','Cycle observé (travail inconnu)'):k==='w'?T('Before observed launch','Avant le lancement observé'):T('After observed completion','Après la fin observée')):k==='a'?labels[r.role]:k==='o'?T('Reservation ended without a confirmed start','Réservation terminée sans démarrage confirmé'):k==='p'?T('Reservation awaiting confirmation','Réservation en attente de confirmation'):k==='w'?T('Task given, agent not started yet','Tâche donnée, agent pas encore démarré'):T('Agent done, result not handed in yet','Agent terminé, résultat pas encore transmis');
+const pieceLabel=(r,k)=>r.daily&&k==='a'?T('Daily main qualification','Qualification quotidienne de main'):r.role==='gate'&&k==='w'?T('Gate waiting to start','Gate en attente de démarrage'):isObserved(r)?(k==='a'?taskLabel(r)+' · '+T('Observed lifecycle (work unknown)','Cycle observé (travail inconnu)'):k==='w'?T('Before observed launch','Avant le lancement observé'):T('After observed completion','Après la fin observée')):k==='a'?taskLabel(r):k==='o'?T('Reservation ended without a confirmed start','Réservation terminée sans démarrage confirmé'):k==='p'?T('Reservation awaiting confirmation','Réservation en attente de confirmation'):k==='w'?T('Task given, agent not started yet','Tâche donnée, agent pas encore démarré'):T('Agent done, result not handed in yet','Agent terminé, résultat pas encore transmis');
 /** A share of the time at work. It is only a ceiling when some runs in it have no real times. */
 const atMost=(m,text)=>(m.x>=1000?'≤ ':'')+text;
 function metrics(i,from=start,to=end){return metricsOf(series(i),unknownFor(i),from,to)}
@@ -218,7 +221,7 @@ function showGates(){
  const confirmedMerges=new Set(passes.flatMap(r=>r.merged)).size;
  const linked=confirmedMerges?T(` · ${confirmedMerges} linked merges`,` · ${confirmedMerges} merges reliés`):'';
  const dailyLabel=dailyPassed?T(` · ${dailyPassed} daily main ${dailyPassed===1?'pass':'passes'}`,` · ${dailyPassed} qualification${dailyPassed===1?' quotidienne verte':'s quotidiennes vertes'}`):'';
- const dailyName=row=>row.daily?T('Daily main qualification · ','Qualification quotidienne de main · '):'';
+ const dailyName=row=>row.daily?T('Daily main qualification · ','Qualification quotidienne de main · '):gateKindLabels(row)+' · ';
  const average=known.length?T(
   ' · '+dec((validated/known.length).toFixed(2))+' PRs / counted pass',
   ' · '+dec((validated/known.length).toFixed(2))+' PR / gate vert compté'):'';
@@ -361,7 +364,7 @@ function render(){
       rect.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();if(!ev.repeat)activateRun(r,k,a,b,true)}});
       rect.addEventListener('pointerenter',ev=>{if(ev.pointerType!=='touch')showTip(ev,state+' · '+runName(r)+'\n'+fmt(a)+' — '+fmt(b)+' · '+dur(b-a))});
       rect.addEventListener('pointermove',ev=>{if(ev.pointerType!=='touch')placeTip(ev)});rect.addEventListener('pointerleave',hideTip);
-      if(width>38&&runH>=12){let p=pipelineInfo(r),txt=r.daily?T('Daily main','Main quotidien'):!p?.pr&&!p?.ticket?labels[r.role]:width>=110?runName(r):p.pr?'#'+p.pr:p.ticket;append('text',{x:x+width/2,y:barY+runH/2+(track.of>1?4:barH*.09),'text-anchor':'middle','data-base-width':width,class:'barlabel'+(dim?' dimmed':'')},txt.length*7+10<=width?txt:'')}
+      if(width>38&&runH>=12){let p=pipelineInfo(r),txt=r.daily?T('Daily main','Main quotidien'):!p?.pr&&!p?.ticket?taskLabel(r):width>=110?runName(r):p.pr?'#'+p.pr:p.ticket;if(r.role==='gate'&&!r.daily&&k==='a'&&(txt+' · '+gateBadge(r)).length*7+10<=width)txt+=' · '+gateBadge(r);append('text',{x:x+width/2,y:barY+runH/2+(track.of>1?4:barH*.09),'text-anchor':'middle','data-base-width':width,class:'barlabel'+(dim?' dimmed':'')},txt.length*7+10<=width?txt:'')}
     }
   }
   for(const g of compactGroups.values()){
@@ -420,11 +423,11 @@ function selectRun(r,k,a,b){
 }
 function selectDependency(e,a,b,modal=true){
  inspection={kind:'edge'};selected=null;selectedEdge=e;pipeline=pipeline&&hasPipeline(b,pipeline)?pipeline:hasPipeline(b,a.pipeline)?a.pipeline:pipelineKey(b);cursor=clamp(b.takenAt,start,end);let body=$('detailBody');body.replaceChildren(el('p',edgeLabel(e)));
- let dl=el('dl');addDL(dl,T('Source event','Événement source'),labels[a.role]+' · '+runName(a)+' · '+T('ended ','fin ')+fmt(a.end));addPipelineLinks(dl,a,T('Source ','Source '));addDL(dl,T('Destination event','Événement destination'),labels[b.role]+' · '+runName(b)+' · '+T('reserved ','prise ')+fmt(b.takenAt));if(a.pipeline!==b.pipeline)addPipelineLinks(dl,b,T('Destination ','Destination '));addDL(dl,T('Observed delay','Délai observé'),dur(b.takenAt-a.end));body.append(dl);
+ let dl=el('dl');addDL(dl,T('Source event','Événement source'),taskLabel(a)+' · '+runName(a)+' · '+T('ended ','fin ')+fmt(a.end));addPipelineLinks(dl,a,T('Source ','Source '));addDL(dl,T('Destination event','Événement destination'),taskLabel(b)+' · '+runName(b)+' · '+T('reserved ','prise ')+fmt(b.takenAt));if(a.pipeline!==b.pipeline)addPipelineLinks(dl,b,T('Destination ','Destination '));addDL(dl,T('Observed delay','Délai observé'),dur(b.takenAt-a.end));body.append(dl);
  body.append(el('p',e.kind==='scope_release'?T('A file-scope waiting relationship was recorded before the next pipeline started.','Une attente de fichiers a été observée avant le démarrage du pipeline suivant.'):T('Two observed timestamps within the same pipeline establish this sequence; the delay is not proof of CPU causality.','Deux horodatages observés dans le même pipeline établissent cet enchaînement ; le délai ne prouve pas une causalité CPU.')));showObservation(cursor);render();if(modal)openDialog(T('Dependency details','Lien de dépendance'))
 }
 function selectPipeline(key){inspection=key?{kind:'pipeline'}:null;if(!key)cursor=end;pipeline=key||null;selected=null;selectedEdge=null;if(!pipeline){defaultDetail();render();return}
- let runs=D.runs.filter(pipelineMatches).sort((a,b)=>a.takenAt-b.takenAt);let body=$('detailBody');body.replaceChildren(el('p','Pipeline '+runName({pipeline})+' · '+runs.length+' '+T('recorded events','événements enregistrés')));let dl=el('dl');if(runs.length)addPipelineLinks(dl,{pipeline});for(let r of runs)addDL(dl,labels[r.role],fmt(r.takenAt)+' — '+fmt(r.end)+' · '+resultLabel(r));body.append(dl);render()}
+ let runs=D.runs.filter(pipelineMatches).sort((a,b)=>a.takenAt-b.takenAt);let body=$('detailBody');body.replaceChildren(el('p','Pipeline '+runName({pipeline})+' · '+runs.length+' '+T('recorded events','événements enregistrés')));let dl=el('dl');if(runs.length)addPipelineLinks(dl,{pipeline});for(let r of runs)addDL(dl,taskLabel(r),fmt(r.takenAt)+' — '+fmt(r.end)+' · '+resultLabel(r));body.append(dl);render()}
 /** Why a row is free at a time, in a few lines shown where the person tapped: the panel with the details can be off the screen. */
 function freeText(i,t){
  const before=series(i).filter(r=>r.end<=t).map(r=>r.end),after=series(i).filter(r=>r.takenAt>t).map(r=>r.takenAt),gaps=unknownFor(i);
@@ -433,7 +436,7 @@ function freeText(i,t){
  return rowName(i)+' · '+T('free','libre')+' '+dur(b-a)+'\n'+fmt(a)+' — '+fmt(b)+'\n'+T('Cause at ','Cause à ')+short(t)+T(': ',' : ')+why
 }
 /** Why a place that is taken does no work, shown where the person tapped. */
-const waitText=(r,k,a,b)=>rowName(slot(r))+' · '+(isOffer(r)?T('unconfirmed reservation','réservation non confirmée'):T('waiting','attente'))+' '+dur(b-a)+'\n'+fmt(a)+' — '+fmt(b)+'\n'+pieceLabel(r,k)+'\n'+labels[r.role]+' · '+runName(r);
+const waitText=(r,k,a,b)=>rowName(slot(r))+' · '+(isOffer(r)?T('unconfirmed reservation','réservation non confirmée'):T('waiting','attente'))+' '+dur(b-a)+'\n'+fmt(a)+' — '+fmt(b)+'\n'+pieceLabel(r,k)+'\n'+taskLabel(r)+' · '+runName(r);
 function selectEmpty(i,t,ev){if(unknownFor(i).some(u=>u.start<=t&&t<u.end)){selectUnknown(i,t,ev);return}
  // A waiting piece is thin: a tap just above or below it means the piece.
  for(const r of series(i)){const part=partsFor(r).find(p=>!isWork(p)&&p[0]<=t&&t<p[1]);if(part){activateRun(r,part[2],part[0],part[1],false,ev);return}}
@@ -575,10 +578,11 @@ function validateFeed(d){
  }
  for(const r of d.runs){
   const expected={planner:[3],write:extended?[1,2,7]:[1,2],fix:extended?[1,2,7]:[1,2],spec:[4],rule:[5],merge:[6]};
-  if(!validKeys(r,['id','key','role','pipeline','takenAt','end','runningAt','result','bench','open','relatedPipelines','place','began','ended','observedStart','observedEnd','daily'])||
+  if(!validKeys(r,['id','key','role','pipeline','takenAt','end','runningAt','result','bench','open','relatedPipelines','place','began','ended','observedStart','observedEnd','daily','gateKind'])||
     !aliasRE('E').test(r.key)||r.id!==r.key||rids.has(r.key)||!pids.has(r.pipeline)||!rolesAllowed.has(r.role)||
     (r.role==='gate'?r.bench!==undefined:!expected[r.role]?.includes(r.bench)||(r.bench===7&&r.takenAt<d.bench7Since))||
     r.daily!==undefined&&(r.daily!==true||r.role!=='gate'||r.relatedPipelines!==undefined||!d.pipelines.some(p=>p.alias===r.pipeline&&p.pr===undefined&&p.ticket===undefined))||
+    r.gateKind!==undefined&&(r.role!=='gate'||!['targeted','full','shadow','plan'].includes(r.gateKind)||r.daily&&r.gateKind!=='full')||
     r.relatedPipelines!==undefined&&(!Array.isArray(r.relatedPipelines)||r.role!=='gate'||r.relatedPipelines.length===0||r.relatedPipelines.length>50||new Set(r.relatedPipelines).size!==r.relatedPipelines.length||r.relatedPipelines.some(a=>a===r.pipeline||!pids.has(a)))||
     !outcomes.has(r.result)||!isTime(r.takenAt)||!isTime(r.end)||r.takenAt>r.end||r.end<d.start||r.end>d.end||
     r.runningAt!==undefined&&(!isTime(r.runningAt)||r.runningAt<r.takenAt||r.runningAt>r.end)||

@@ -489,3 +489,13 @@ console.log('Unconfirmed reservations and overlap fixtures passed (exporter, pen
  assert.equal(read('benchMetrics(1).u'),2*M,'exact work proves a shared bench active only during work, not while one agent waits');
  assert.equal(read('metrics(12).u'),8*M);
  console.log('Confirmed gate / daily load / observed lifecycle coverage fixtures passed.');
+
+assert.equal(read('gateKindLabels({gateKind:"targeted"})'),'Targeted gate');
+assert.equal(read('gateKindLabels({gateKind:"full"})'),'Full gate');
+assert.equal(read('gateKindLabels({gateKind:"shadow"})'),'Shadow gate (full + targeted)');
+assert.equal(read('gateKindLabels({gateKind:"plan"})'),'Plan gate');
+assert.equal(read('gateKindLabels({})'),'Gate (type unknown)');
+assert.equal(read('(()=>{const old=lang;lang="fr";const x=gateKindLabels({gateKind:"targeted"});lang=old;return x})()'),'Gate partiel');
+ui.kindFeed={...ui.gateFixture,runs:ui.gateFixture.runs.map(r=>r.role==='gate'?{...r,gateKind:'targeted'}:r)};
+assert.equal(read('validateFeed(kindFeed).runs[0].gateKind'),'targeted');
+assert.throws(()=>read('validateFeed({...kindFeed,runs:kindFeed.runs.map(r=>({...r,gateKind:"secret"}))})'));
