@@ -103,6 +103,32 @@ assert.equal(project([snap(1,'take gate',{g:run('gate',1,undefined,{place:1})})]
 const oneRun=project([snap(1,'take a',{a:run('write',1,1,{place:1})}),snap(100,'a done',{})],t(101),101_000);
 for(const bad of [{place:0},{place:7},{began:t(5)},{ended:t(5)},{began:t(9),ended:t(5)},{began:t(0),ended:t(5)},{began:t(5),ended:t(101)},{observedStart:t(5)},{observedStart:t(5),observedEnd:t(9)},{runningAt:t(6),observedStart:t(7),observedEnd:t(9)},{runningAt:t(6),observedStart:t(5),observedEnd:t(101)}])
   assert.throws(()=>validate({...oneRun,runs:[{...oneRun.runs[0],...bad}]}),JSON.stringify(bad));
+// Daily main gates have no PR members, and their terminal outcome is stored in
+ // the exact private daily attempt. Do not copy token, tip, tree, or note.
+ const daily=run('gate',1,undefined,{daily:true,pr:undefined,tip:'private-main',tree:'private-daily-tree',token:'private-daily-token',members:[],runningAt:t(2)});
+ const dailyAttempt={token:daily.token,sha:daily.tip,tree:daily.tree,result:'pass',at:t(702),note:'private-daily-note'};
+ const dailyFeed=(attempt,extras={})=>project([
+   snap(1,'take gate-daily',{'gate-daily':{...daily,...extras,runningAt:undefined}}),
+   snap(2,'running gate-daily',{'gate-daily':{...daily,...extras}}),
+   {at:t(702),subject:'gate-daily received pass on private-main',state:{runs:{},daily:{lastAttempt:attempt}}},
+ ],t(703),703000);
+ const dpass=dailyFeed(dailyAttempt);
+ assert.equal(dpass.runs[0].daily,true);
+ assert.equal(dpass.runs[0].result,'passed');
+ assert.equal(dpass.runs[0].runningAt,t(2));
+ assert.equal(dpass.runs[0].end,t(702));
+ assert.deepEqual(Object.keys(dpass.pipelines[0]),['alias']);
+ assert.ok(!JSON.stringify(dpass).includes('private'));
+ assert.equal(dailyFeed({...dailyAttempt,result:'fail'}).runs[0].result,'failed');
+ for(const bad of [{...dailyAttempt,token:'other'},{...dailyAttempt,sha:'other'},{...dailyAttempt,tree:'other'},{...dailyAttempt,at:t(703)+1},{...dailyAttempt,at:t(1)},{...dailyAttempt,result:'stale'},undefined])
+   assert.equal(dailyFeed(bad).runs[0].result,'ended','unproven or non-terminal daily outcome');
+ assert.equal(dailyFeed(dailyAttempt,{runningAt:undefined}).runs[0].result,'ended','unconfirmed execution');
+ assert.equal(dailyFeed(dailyAttempt,{daily:false}).runs[0].daily,undefined,'ordinary gate is not identified from subject alone');
+ assert.throws(()=>validate({...dpass,runs:[{...dpass.runs[0],daily:false}]}));
+ assert.throws(()=>validate({...dpass,pipelines:[{...dpass.pipelines[0],pr:42,prUrl:'https://github.com/frguthmann/Agentic_WebGPU/pull/42'}]}));
+ assert.throws(()=>validate({...oneRun,runs:[{...oneRun.runs[0],daily:true}]}));
+ console.log('Daily gate outcome and privacy fixtures passed.');
+
 console.log('Public timeline fixtures passed.');
 // Exercise the real Git reader, including UTF-8 byte lengths and the pre-window seed.
 const { mkdtempSync, writeFileSync, rmSync }=await import('node:fs');

@@ -49,7 +49,7 @@ let followLatest=HOUR,refreshStatus='snapshot',refreshBusy=false,pendingData=nul
 const clip=(a,b,from=start,to=end)=>Math.max(0,Math.min(to,b)-Math.max(from,a));
 const slot=r=>r.role==='gate'?8:r.role==='francois'?0:D.rowOf.get(r.key);
 const pipelineInfo=r=>D.pipelinesByAlias?.get(r.pipeline)||D.pipelines.find(p=>p.alias===r.pipeline);
-const runName=r=>{let p=pipelineInfo(r);return p?([p.ticket,p.pr?'#'+p.pr:null].filter(Boolean).join(' · ')||r.pipeline):r.pipeline};
+const runName=r=>{if(r.daily)return T('Daily main qualification','Qualification quotidienne de main');let p=pipelineInfo(r);return p?([p.ticket,p.pr?'#'+p.pr:null].filter(Boolean).join(' · ')||r.pipeline):r.pipeline};
 const pipelineKey=r=>r.pipeline;
 const hasPipeline=(r,key)=>r.pipeline===key||r.relatedPipelines?.includes(key);
 const pipelineMatches=r=>!pipeline||hasPipeline(r,pipeline);
@@ -118,18 +118,29 @@ const isExact=r=>r.began!==undefined;
 const isObserved=r=>!isExact(r)&&r.observedStart!==undefined;
 /** Git and the gate are no agents: the journal has their exact times. */
 const isTimed=r=>isExact(r)||!isAgent(slot(r));
+// Only evidence that survives a silent journal interval may overrule a gap.
+// A coordinator-observed lifecycle is still an upper bound, not exact work.
+function witnessedSpan(r,cutoff,bench){
+ const span=isExact(r)?(bench?[r.began,r.ended]:[r.takenAt,r.end]):isObserved(r)?[r.observedStart,r.observedEnd]:r.role==='gate'&&r.runningAt!==undefined&&['passed','failed'].includes(r.result)?[r.runningAt,r.end]:null;
+ if(!span)return [];
+ const end=Math.min(span[1],cutoff);return end>span[0]?[{start:span[0],end}]:[];
+}
+function subtractWitnesses(gaps,runs,cutoff,bench=false){
+ const sure=joined(runs.flatMap(r=>witnessedSpan(r,cutoff,bench)));
+ return gaps.flatMap(u=>intervalsMinus(u.start,u.end,sure).map(([start,end])=>({start,end})));
+}
 // No running transition, exact times or terminal work outcome: only a reservation was observed.
 // A generic end may also mean a missed transition, so do not claim that no work occurred.
 const isOffer=r=>!['gate','merge','francois'].includes(r.role)&&!isExact(r)&&!isObserved(r)&&r.runningAt===undefined&&['ended','in_progress'].includes(r.result);
 /** 'a' work (possibly an upper bound), 'w' before work, 'd' after work,
  * 'o' ended without confirmation, 'p' still awaiting confirmation. */
 function partsFor(r,gaps=unknownFor(slot(r))){
- const pieces=isOffer(r)?[[r.takenAt,r.end,r.open?'p':'o']]:isExact(r)?[[r.takenAt,r.began,'w'],[r.began,r.ended,'a'],[r.ended,r.end,'d']]:isObserved(r)?[[r.takenAt,r.observedStart,'w'],[r.observedStart,r.observedEnd,'a'],[r.observedEnd,r.end,'d']]:[[r.takenAt,r.end,'a']];
+ const pieces=r.role==='gate'&&r.runningAt!==undefined?[[r.takenAt,r.runningAt,'w'],[r.runningAt,r.end,'a']]:isOffer(r)?[[r.takenAt,r.end,r.open?'p':'o']]:isExact(r)?[[r.takenAt,r.began,'w'],[r.began,r.ended,'a'],[r.ended,r.end,'d']]:isObserved(r)?[[r.takenAt,r.observedStart,'w'],[r.observedStart,r.observedEnd,'a'],[r.observedEnd,r.end,'d']]:[[r.takenAt,r.end,'a']];
  return pieces.filter(([l,h])=>h>l).flatMap(([l,h,k])=>intervalsMinus(l,h,gaps).map(([a,b])=>[a,b,k]))
 }
 const isWork=([,,k])=>k==='a';
 const isOfferPiece=([,,k])=>k==='o'||k==='p';
-const pieceLabel=(r,k)=>isObserved(r)?(k==='a'?labels[r.role]+' · '+T('Observed lifecycle (work unknown)','Cycle observé (travail inconnu)'):k==='w'?T('Before observed launch','Avant le lancement observé'):T('After observed completion','Après la fin observée')):k==='a'?labels[r.role]:k==='o'?T('Reservation ended without a confirmed start','Réservation terminée sans démarrage confirmé'):k==='p'?T('Reservation awaiting confirmation','Réservation en attente de confirmation'):k==='w'?T('Task given, agent not started yet','Tâche donnée, agent pas encore démarré'):T('Agent done, result not handed in yet','Agent terminé, résultat pas encore transmis');
+const pieceLabel=(r,k)=>r.daily&&k==='a'?T('Daily main qualification','Qualification quotidienne de main'):r.role==='gate'&&k==='w'?T('Gate waiting to start','Gate en attente de démarrage'):isObserved(r)?(k==='a'?labels[r.role]+' · '+T('Observed lifecycle (work unknown)','Cycle observé (travail inconnu)'):k==='w'?T('Before observed launch','Avant le lancement observé'):T('After observed completion','Après la fin observée')):k==='a'?labels[r.role]:k==='o'?T('Reservation ended without a confirmed start','Réservation terminée sans démarrage confirmé'):k==='p'?T('Reservation awaiting confirmation','Réservation en attente de confirmation'):k==='w'?T('Task given, agent not started yet','Tâche donnée, agent pas encore démarré'):T('Agent done, result not handed in yet','Agent terminé, résultat pas encore transmis');
 /** A share of the time at work. It is only a ceiling when some runs in it have no real times. */
 const atMost=(m,text)=>(m.x>=1000?'≤ ':'')+text;
 function metrics(i,from=start,to=end){return metricsOf(series(i),unknownFor(i),from,to)}
@@ -199,26 +210,29 @@ function showGates(){
   $('gateSummary').textContent=T('No gate was recorded in this period.','Aucun gate enregistré dans cette période.');
   chart.replaceChildren();$('gateInfo').replaceChildren();gateSelection=null;return;
  }
- const passes=rows.filter(r=>r.result==='passed'),known=passes.filter(r=>r.count!==null);
+ const passes=rows.filter(r=>r.result==='passed'),known=passes.filter(r=>r.count!==null&&!r.daily);
+ const dailyPassed=passes.filter(r=>r.daily).length;
  const unique=new Set(known.flatMap(r=>r.prs)).size,validated=known.reduce((n,r)=>n+r.count,0);
  const failures=rows.filter(r=>r.result==='failed').length;
- const uncounted=rows.length-known.length-failures;
+ const uncounted=rows.length-known.length-failures-dailyPassed;
  const confirmedMerges=new Set(passes.flatMap(r=>r.merged)).size;
  const linked=confirmedMerges?T(` · ${confirmedMerges} linked merges`,` · ${confirmedMerges} merges reliés`):'';
+ const dailyLabel=dailyPassed?T(` · ${dailyPassed} daily main ${dailyPassed===1?'pass':'passes'}`,` · ${dailyPassed} qualification${dailyPassed===1?' quotidienne verte':'s quotidiennes vertes'}`):'';
+ const dailyName=row=>row.daily?T('Daily main qualification · ','Qualification quotidienne de main · '):'';
  const average=known.length?T(
   ' · '+dec((validated/known.length).toFixed(2))+' PRs / counted pass',
   ' · '+dec((validated/known.length).toFixed(2))+' PR / gate vert compté'):'';
 
  $('gateSummary').textContent=T(
   `${known.length} passed with known counts · ${validated} PR qualifications (${unique} distinct PRs) · ${failures} failed · ${uncounted} open or unknown`,
-  `${known.length} gates verts avec décompte · ${validated} validations de PR (${unique} PR distinctes) · ${failures} échecs · ${uncounted} en cours ou inconnus`)+average+linked;
+  `${known.length} gates verts avec décompte · ${validated} validations de PR (${unique} PR distinctes) · ${failures} échecs · ${uncounted} en cours ou inconnus`)+average+linked+dailyLabel;
  const peak=Math.max(1,...known.map(r=>r.count));
  const focusKey=document.activeElement?.dataset.gateKey;
  const choose=row=>{
   gateSelection=row.key;
   for(const b of chart.children)b.setAttribute('aria-pressed',String(b.dataset.gateKey===row.key));
   const info=$('gateInfo');
-  const summary=el('p',fmtDate(row.at)+' · '+gateOutcome(row)+(row.count===null?'':T(` · ${row.count} PRs qualified`,` · ${row.count} PR validées`)));
+  const summary=el('p',fmtDate(row.at)+' · '+dailyName(row)+gateOutcome(row)+(row.count===null||row.daily?'':T(` · ${row.count} PRs qualified`,` · ${row.count} PR validées`)));
   info.replaceChildren(summary);
   if(row.merged.length)info.append(el('p',T('Merges linked by the journal: ','Merges reliés par le journal : ')+row.merged.map(pr=>'#'+pr).join(', ')));
   if(row.prs.length){
@@ -244,7 +258,7 @@ function showGates(){
   }
   track.append(fill);track.setAttribute('aria-hidden','true');
   button.append(number,track,el('small',short(row.at)));
-  button.setAttribute('aria-label',fmtDate(row.at)+' · '+gateOutcome(row)+(row.count===null?'':T(` · ${row.count} PRs qualified`,` · ${row.count} PR validées`)));
+  button.setAttribute('aria-label',fmtDate(row.at)+' · '+dailyName(row)+gateOutcome(row)+(row.count===null||row.daily?'':T(` · ${row.count} PRs qualified`,` · ${row.count} PR validées`)));
   button.onclick=()=>choose(row);fragment.append(button);
  }
  chart.replaceChildren(fragment);
@@ -347,7 +361,7 @@ function render(){
       rect.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();if(!ev.repeat)activateRun(r,k,a,b,true)}});
       rect.addEventListener('pointerenter',ev=>{if(ev.pointerType!=='touch')showTip(ev,state+' · '+runName(r)+'\n'+fmt(a)+' — '+fmt(b)+' · '+dur(b-a))});
       rect.addEventListener('pointermove',ev=>{if(ev.pointerType!=='touch')placeTip(ev)});rect.addEventListener('pointerleave',hideTip);
-      if(width>38&&runH>=12){let p=pipelineInfo(r),txt=!p?.pr&&!p?.ticket?labels[r.role]:width>=110?runName(r):p.pr?'#'+p.pr:p.ticket;append('text',{x:x+width/2,y:barY+runH/2+(track.of>1?4:barH*.09),'text-anchor':'middle','data-base-width':width,class:'barlabel'+(dim?' dimmed':'')},txt.length*7+10<=width?txt:'')}
+      if(width>38&&runH>=12){let p=pipelineInfo(r),txt=r.daily?T('Daily main','Main quotidien'):!p?.pr&&!p?.ticket?labels[r.role]:width>=110?runName(r):p.pr?'#'+p.pr:p.ticket;append('text',{x:x+width/2,y:barY+runH/2+(track.of>1?4:barH*.09),'text-anchor':'middle','data-base-width':width,class:'barlabel'+(dim?' dimmed':'')},txt.length*7+10<=width?txt:'')}
     }
   }
   for(const g of compactGroups.values()){
@@ -561,9 +575,10 @@ function validateFeed(d){
  }
  for(const r of d.runs){
   const expected={planner:[3],write:extended?[1,2,7]:[1,2],fix:extended?[1,2,7]:[1,2],spec:[4],rule:[5],merge:[6]};
-  if(!validKeys(r,['id','key','role','pipeline','takenAt','end','runningAt','result','bench','open','relatedPipelines','place','began','ended','observedStart','observedEnd'])||
+  if(!validKeys(r,['id','key','role','pipeline','takenAt','end','runningAt','result','bench','open','relatedPipelines','place','began','ended','observedStart','observedEnd','daily'])||
     !aliasRE('E').test(r.key)||r.id!==r.key||rids.has(r.key)||!pids.has(r.pipeline)||!rolesAllowed.has(r.role)||
     (r.role==='gate'?r.bench!==undefined:!expected[r.role]?.includes(r.bench)||(r.bench===7&&r.takenAt<d.bench7Since))||
+    r.daily!==undefined&&(r.daily!==true||r.role!=='gate'||r.relatedPipelines!==undefined||!d.pipelines.some(p=>p.alias===r.pipeline&&p.pr===undefined&&p.ticket===undefined))||
     r.relatedPipelines!==undefined&&(!Array.isArray(r.relatedPipelines)||r.role!=='gate'||r.relatedPipelines.length===0||r.relatedPipelines.length>50||new Set(r.relatedPipelines).size!==r.relatedPipelines.length||r.relatedPipelines.some(a=>a===r.pipeline||!pids.has(a)))||
     !outcomes.has(r.result)||!isTime(r.takenAt)||!isTime(r.end)||r.takenAt>r.end||r.end<d.start||r.end>d.end||
     r.runningAt!==undefined&&(!isTime(r.runningAt)||r.runningAt<r.takenAt||r.runningAt>r.end)||
@@ -611,11 +626,13 @@ function prepareData(d,withInsights=true){
  // A gap of the journal says nothing about an agent at work. A free agent stays known where the insights explain a free bench.
  const silent=joined(unknown.filter(u=>u.bench===3).map(({start,end})=>({start,end}))),nothingKnown=[1,2,3,4,5].map(i=>unknownByBench[i]).reduce(common);
  const unknownByRow=runsByRow.map((mine,i)=>{
-  if(!isAgent(i))return unknownByBench[i]||[];
-  // An agent that gave its times was there, whatever the journal missed.
-  const sure=joined(mine.filter(isExact).map(r=>({start:r.takenAt,end:r.end})));
-  return joined([...nothingKnown.map(u=>({...u})),...common(silent,joined(mine.map(r=>({start:r.takenAt,end:r.end}))))]).flatMap(u=>intervalsMinus(u.start,u.end,sure).map(([start,end])=>({start,end})))
+  if(!isAgent(i))return subtractWitnesses(unknownByBench[i]||[],mine,d.observedThrough??d.start);
+  return subtractWitnesses(joined([...nothingKnown.map(u=>({...u})),...common(silent,joined(mine.map(r=>({start:r.takenAt,end:r.end}))))]),mine,d.observedThrough??d.start)
  });
+ // Bench totals must keep the same evidence as agent rows. Do this only after
+ // computing the common unknown gaps: evidence for one bench says nothing
+ // about other agents' occupancy. The raw silent periods remain diagnostic.
+ for(let i=1;i<=8;i++)unknownByBench[i]=subtractWitnesses(unknownByBench[i],runsByBench[i],d.observedThrough??d.start,true);
  const tracks=new Map(runsByRow.flatMap(runs=>[...assignTracks(runs)]));
  return {...d,unknownByBench,unknownByRow,pipelinesByAlias,runsByBench,runsByRow,rowOf,silent,tracks,observations:[...d.observations].sort((a,b)=>a.at-b.at)}
 }

@@ -26,7 +26,7 @@ function gateQualifications(data, from, to, insights) {
  const seen=new Set(),rows=[];
  const gates=data.runs.filter(r=>r.role==='gate').sort((a,b)=>a.end-b.end||a.takenAt-b.takenAt);
  for(const gate of gates) {
-  const members=[gate.pipeline,...(gate.relatedPipelines||[])].map(p=>prByAlias.get(p));
+  const members=gate.daily?[]:[gate.pipeline,...(gate.relatedPipelines||[])].map(p=>prByAlias.get(p));
   const prs=[...new Set(members.filter(n=>Number.isSafeInteger(n)&&n>0))];
   const known=members.length===prs.length;
   const repeated=gate.result==='passed'?prs.filter(pr=>seen.has(pr)):[];
@@ -35,7 +35,7 @@ function gateQualifications(data, from, to, insights) {
   if(gate.end<from||gate.end>to)continue;
   const count=gate.result==='failed'?0:gate.result==='passed'&&known?prs.length:null;
   const merged=gate.result==='passed'?prs.filter(pr=>mergesByGate.get(gate.key)?.has(pr)):[];
-  rows.push({key:gate.key,at:gate.end,result:gate.result,prs,repeated,count,merged});
+  rows.push({key:gate.key,at:gate.end,result:gate.result,prs,repeated,count,merged,...(gate.daily?{daily:true}:{})});
  }
  return rows;
 }
@@ -46,7 +46,7 @@ function gateLoad(data,from,to,unknown) {
  const prByAlias=new Map(data.pipelines.map(p=>[p.alias,p.pr]));
  const spans=data.runs.filter(r=>r.role==='gate'&&r.runningAt!==undefined&&r.runningAt<to&&r.end>from)
   .map(r=>({start:Math.max(from,r.runningAt),end:Math.min(to,r.end),
-   prs:[r.pipeline,...(r.relatedPipelines||[])].map(p=>prByAlias.get(p))}))
+   prs:r.daily?[]:[r.pipeline,...(r.relatedPipelines||[])].map(p=>prByAlias.get(p))}))
   .filter(r=>r.end>r.start);
  const gaps=unknown.filter(r=>r.start<to&&r.end>from);
  const points=[...new Set([from,to,...spans.flatMap(r=>[r.start,r.end]),
