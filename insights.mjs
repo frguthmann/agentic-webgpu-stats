@@ -277,6 +277,10 @@ export function pipelinesFrom({ runs, waits, unknown, pulls, now, info }) {
     const start = Math.min(...list.map((run) => run.takenAt));
     const merged = pull?.mergedAt ?? null;
     const end = merged ?? (pull?.closedAt || Math.max(...list.map((run) => run.end), pull ? now : 0));
+    // A Git reservation can outlive the authoritative PR closure. When the rolling
+    // window crosses that closure, retain the run in the timeline but do not
+    // invent a pipeline duration or count a merge outside the window.
+    if (end < start) return [];
     // Each moment counts once, for the first of these that explains it.
     const within = (periods) => periods.map(([a, b]) => [Math.max(a, start), Math.min(b, end)]).filter(([a, b]) => b > a);
     const hidden=without(within(hiddenSpans(list,unknown)),within(workSpans(list,witnessesWork)));
@@ -529,3 +533,4 @@ async function main([engine, timeline, out, mode]) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
+
