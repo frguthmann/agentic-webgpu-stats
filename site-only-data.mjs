@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { validate } from './timeline.mjs';
+import { validateObjectives } from './objectives.mjs';
 import { validateInsights } from './validate-insights.mjs';
 
 // The previously deployed hourly projection may contain PR titles. Remove only
@@ -49,6 +50,7 @@ export function verifySnapshot(directory) {
   const roadmap = read('roadmap.json');
   require(Array.isArray(roadmap.phases) && roadmap.phases.every(p =>
     typeof p.title === 'string' && Array.isArray(p.features)), 'roadmap shape');
+  if (Object.hasOwn(roadmap, 'objectives')) validateObjectives(roadmap.objectives);
   if (redactedInsights) writeFileSync(join(directory, 'timeline/insights.json'), JSON.stringify(insights) + '\n');
   if (redactedSummary) writeFileSync(join(directory, 'timeline/summary.json'), JSON.stringify(summary) + '\n');
 }

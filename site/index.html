@@ -102,6 +102,18 @@
 
   /* The roadmap: a column beside the numbers, or a block to open above them on a narrow page. */
   .roadmap { margin-top: 2rem; }
+  .objective-group { border: 1px solid var(--line); border-radius: .55rem; background: var(--panel); margin-bottom: .6rem; padding: 0 .85rem; }
+  .objective-group summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: .3rem .6rem; }
+  .objective-group summary::before { content: '▸'; color: var(--soft); }
+  .objective-group[open] summary::before { content: '▾'; }
+  .objective-group ul { list-style: none; padding: 0; }
+  .objective-group li { display: grid; gap: .2rem; padding: .65rem 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+  .objective-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem .75rem; }
+  .objective-status { font-weight: 650; font-size: .79rem; }
+  .objective-status.delivered { color: var(--good); }
+  .objective-status.active { color: var(--blue); }
+  .objective-status.blocked { color: var(--bad); }
+  .objective-status.pending, .objective-status.unknown { color: var(--soft); }
   .roadmap > details { border: 1px solid var(--line); border-radius: 0.5rem; background: var(--panel); }
   .roadmap > details > summary { padding: 0.875rem 1.125rem; }
   .roadmap > details > div { padding: 0 1.125rem 0.5rem; }
@@ -195,6 +207,14 @@
   </aside>
 
   <div class="numbers">
+
+  <section class="engine-objectives" aria-labelledby="engine-objectives-heading">
+    <h2 id="engine-objectives-heading">Engine objectives</h2>
+    <p class="soft">Directed engine outcomes, grouped by milestone. Separate from the feature roadmap.</p>
+    <p class="note" id="objective-observation" role="status">No confirmed objective data yet.</p>
+    <div id="objective-groups"></div>
+    <p class="note">Delivered: integration ticket merged with matching code on main. Active: recorded work on this objective or a prerequisite. Blocked: a recorded wait or decision. Pending: no recorded active work or blocker. Unknown: insufficient evidence. Not a live activity feed or a milestone acceptance check.</p>
+  </section>
 
   <section aria-labelledby="questions">
     <h2 id="questions">The questions, worst first</h2>
@@ -441,7 +461,48 @@
     phase.open = current;
     return phase;
   };
-  read('roadmap.json').then(({ phases }) => {
+  const objectiveStates = ['active', 'blocked', 'pending', 'delivered', 'unknown'];
+  const objectiveMilestones = ['M3', 'M4', 'M5'];
+  const ticketId = (id) => typeof id === 'string' && /^T-\d{4}$/.test(id);
+  const objectiveLink = (id, label = id) => Object.assign(make('a', '', label), {
+    href: `https://github.com/frguthmann/Agentic_WebGPU/search?q=${encodeURIComponent(id)}&type=code`
+  });
+  const drawObjectives = (objectives) => {
+    const observation = $('#objective-observation');
+    const groups = $('#objective-groups');
+    if (!objectives || objectives.version !== 1 || !Array.isArray(objectives.entries) ||
+        !objectives.entries.every(entry => entry && objectiveMilestones.includes(entry.milestone) &&
+          objectiveStates.includes(entry.status) && typeof entry.title === 'string') ||
+        !Number.isFinite(Date.parse(objectives.observedAt)) || !/^[a-f0-9]{40}$/.test(objectives.main)) return;
+    const when = (date) => paris({ dateStyle: 'medium', timeStyle: 'short' }).format(new Date(date));
+    observation.textContent = `Main snapshot: ${when(objectives.observedAt)} · ${objectives.main.slice(0, 7)}. ` +
+      (Number.isFinite(Date.parse(objectives.journalAt)) ? `Journal: ${when(objectives.journalAt)} (Paris time).` : 'Journal unavailable.');
+    if (loop.main !== objectives.main) observation.append(' This differs from the main snapshot used by the stats.');
+    if (!objectives.entries.length) { groups.append(make('p', 'soft', 'No directed objectives in this snapshot.')); return; }
+    for (const milestone of objectiveMilestones) {
+      const entries = objectives.entries.filter(e => e.milestone === milestone);
+      if (!entries.length) continue;
+      const count = (status) => entries.filter(e => e.status === status).length;
+      const summary = make('summary', '', make('b', '', milestone),
+        make('small', '', objectiveStates.filter(status => count(status)).map(status => `${count(status)} ${status}`).join(' · ')));
+      const list = make('ul', '', ...entries.map(entry => {
+        const status = make('span', `objective-status ${entry.status}`, entry.status[0].toUpperCase() + entry.status.slice(1));
+        const meta = make('div', 'objective-meta', status);
+        if (ticketId(entry.ticket)) meta.append(objectiveLink(entry.ticket));
+        if (ticketId(entry.relatedTicket)) meta.append(objectiveLink(entry.relatedTicket, `Prerequisite ${entry.relatedTicket}`));
+        if (Number.isSafeInteger(entry.pr) && entry.pr > 0) meta.append(Object.assign(make('a', '', `PR #${entry.pr}`), {
+          href: `https://github.com/frguthmann/Agentic_WebGPU/pull/${entry.pr}`
+        }));
+        return make('li', '', make('b', '', entry.title), meta);
+      }));
+      const group = make('details', 'objective-group', summary, list);
+      group.open = count('active') > 0 || count('blocked') > 0 || milestone === 'M3';
+      groups.append(group);
+    }
+  };
+
+  read('roadmap.json').then(({ phases, objectives }) => {
+    drawObjectives(objectives);
     const all = phases.flatMap((phase) => phase.features);
     $('#progress').textContent = breakdown(all);
     const current = phases.find((phase) => phase.number && !phase.validated &&
