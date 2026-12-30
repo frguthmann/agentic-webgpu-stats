@@ -215,3 +215,30 @@ test('ticket table labels bounded and legacy estimates without presenting them a
   assert.deepEqual(cells.map(c=>c.textContent),['≈ 7 min','≤ 7 min','7 min']);
   assert.match(cells[1].title,/2 min/);
 });
+
+
+test('rolling window keeps late journal reservations but excludes a pipeline already closed before its start', () => {
+  for (const merged of [true, false]) {
+    const f = facts();
+    // Public timeline clips the surviving journal reservation to its rolling cutoff.
+    // GitHub already recorded the authoritative terminal time before that cutoff.
+    f.timeline.start = at(60.75);
+    f.timeline.runs = [
+      { ...f.timeline.runs.at(-1), takenAt: f.timeline.start, runningAt: f.timeline.start },
+      { ...run('write', 1, 62, 63, 66, 'done'), id: 'later', key: 'later', pipeline: 'P2' },
+    ];
+    f.timeline.pipelines.push({ alias: 'P2', pr: 8, ticket: 'T-0002' });
+    f.pulls[0].mergedAt = merged ? at(60.5) : null;
+    f.pulls.push({ number: 8, title: null, ticket: 'T-0002', closedAt: null, mergedAt: null });
+    f.replies = [];
+    const { data, summary } = insightsFrom(f);
+    for (const p of data.pipelines) p.title = null;
+    assert.equal(validateInsights(data, f.timeline), data);
+    assert.deepEqual(data.pipelines.map(p => p.pr), [8]);
+    assert.deepEqual(summary.tickets.map(p => p.pr), [8]);
+    assert.equal(summary.periods.all.merged, 0);
+    assert.equal(f.timeline.runs[0].pipeline, 'P1');
+    assert.equal(f.timeline.runs[0].end, at(61));
+  }
+});
+
