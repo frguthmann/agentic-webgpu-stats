@@ -44,7 +44,10 @@ jobs:
       # The numbers go out without a fresh roadmap when the engine's plan changes its form.
       - if: steps.numbers.outcome == 'success'
         continue-on-error: true
-        run: node roadmap.mjs engine site/loop.json site/roadmap.json
+        run: |
+          node objectives.test.mjs
+          node roadmap-validation.test.mjs
+          node roadmap.mjs engine site/loop.json site/roadmap.json
       # Publish only the validated timeline projection, never the private journal itself.
       # The full clone is already present; this step needs no token or network access.
       - if: steps.numbers.outcome == 'success'

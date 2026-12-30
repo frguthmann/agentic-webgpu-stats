@@ -5,6 +5,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { objectivesFrom } from './objectives.mjs';
 
 // Features whose first version runs in the engine. No file of the engine says so, and tickets cannot:
 // more of them may still come. Add an id here, or set `done` in the feature index of the engine.
@@ -107,12 +108,17 @@ function main([engine, loop, out]) {
   const tickets = ['backlog', 'active', 'done'].flatMap((folder) =>
     readdirSync(`${engine}/tasks/${folder}`)
       .filter((file) => /^T-\d{4}-.*\.md$/.test(file))
-      .map((file) => ({
-        id: file.slice(0, 6),
-        // A ticket leaves the backlog in its own PR, so on main it is elsewhere only once merged.
-        merged: folder !== 'backlog',
-        features: idsIn(read(`tasks/${folder}/${file}`).match(/^spec:.*$/m)?.[0] ?? ''),
-      })),
+      .map((file) => {
+        const front = read(`tasks/${folder}/${file}`).split(/^---\s*$/m)[1] ?? '';
+        return {
+          id: file.slice(0, 6), folder, slug: file.slice(7, -3),
+          // A ticket leaves the backlog in its own PR, so on main it is elsewhere only once merged.
+          merged: folder !== 'backlog',
+          status: front.match(/^status:\s*(\w+)/m)?.[1],
+          deps: ticketsIn(front.match(/^depends_on:[^\n]*(?:\n[ \t]+- [^\n]*)*/m)?.[0] ?? ''),
+          features: idsIn(read(`tasks/${folder}/${file}`).match(/^spec:.*$/m)?.[0] ?? ''),
+        };
+      }),
   );
   const log = execFileSync(
     'git',
@@ -126,6 +132,25 @@ function main([engine, loop, out]) {
     log,
     openTitles: JSON.parse(readFileSync(loop, 'utf8')).waiting.map((pr) => pr.title),
   });
+  const git = (...args) => execFileSync('git', ['-C', engine, ...args], {
+    encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+  try {
+    let journal = null, journalAt = null;
+    try {
+      journal = JSON.parse(git('show', 'refs/remotes/origin/agent-loop:loop-state.json'));
+      journalAt = new Date(git('log', '-1', '--format=%cI', 'refs/remotes/origin/agent-loop')).toISOString();
+    } catch { /* Missing journal leaves unmerged objectives unknown. */ }
+    const order = ['active', 'backlog', 'done'];
+    roadmap.objectives = objectivesFrom({
+      queue: JSON.parse(git('show', 'HEAD:scripts/orchestrator/outcomes.json')),
+      tickets: [...tickets].sort((a, b) => order.indexOf(a.folder) - order.indexOf(b.folder)),
+      log, journal, journalAt, main: git('rev-parse', 'HEAD'), observedAt: new Date().toISOString(),
+    });
+  } catch {
+    // Preserve the existing feature roadmap, but do not publish unreliable objective data.
+    console.warn('Engine objective projection unavailable or rejected.');
+  }
   writeFileSync(out, `${JSON.stringify(roadmap)}\n`);
 }
 
