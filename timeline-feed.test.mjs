@@ -344,3 +344,62 @@ assert.deepEqual(plain('metrics(11)'),{a:8*M,x:6*M,w:2*M,o:2*M,u:0,e:0,tasks:{wr
 assert.equal(read('Object.values(agentTotals().tasks).reduce((a,b)=>a+b,0)'),8*M);
 assert.equal(read('partsFor({...D.runs[0],runningAt:undefined}).every(isWork)'),true,'explicit legacy completion is work evidence even without runningAt');
 console.log('Unconfirmed reservations and overlap fixtures passed (exporter, pending/ended, cutoff, visual blocks, exact work precedence, task totals).');
+
+// A gap describes missing journal observations, not missing actual work.
+ // A completed gate with a confirmed start and outcome, and a coordinator-
+ // observed lifecycle, retain their evidence. The open/unconfirmed and stale
+ // suffix remain unknown; daily qualification counts exactly zero PRs.
+ const dt=now-60*M;
+ ui.confirmedGap={...ui.offers,start:dt,end:dt+20*M,observedThrough:dt+16*M,
+  unknown:[1,2,3,4,5,6,7].map(bench=>({bench,start:dt+M,end:dt+20*M})),
+  runs:[{id:'gate-gap',key:'gate-gap',role:'gate',pipeline:ui.offers.pipelines[0].alias,takenAt:dt,runningAt:dt+M,end:dt+16*M,result:'passed'}]};
+ read('D=prepareData(confirmedGap);start=D.start;end=D.end');
+ assert.equal(read('metrics(8).a'),15*M,'the recorded gate occupies the silent interval');
+ assert.equal(read('metrics(8).u'),4*M,'the later unobserved suffix stays unknown');
+ const baseGate={role:'gate',daily:true,members:[],token:'private-token',tip:'private-main',tree:'private-tree',takenAt:dt,runningAt:dt+M};
+ const dailyRun=project([
+  {at:dt,subject:'take gate-daily',state:{runs:{'gate-daily':{...baseGate,runningAt:undefined}}}},
+  {at:dt+M,subject:'running gate-daily',state:{runs:{'gate-daily':baseGate}}},
+  {at:dt+16*M,subject:'gate-daily received pass on private-main',state:{runs:{},daily:{lastAttempt:{token:baseGate.token,sha:baseGate.tip,tree:baseGate.tree,result:'pass',at:dt+16*M}}}},
+ ],dt+20*M,20*M);
+ ui.dailyRun=dailyRun;
+ assert.equal(dailyRun.runs[0].result,'passed');
+ assert.equal(dailyRun.runs[0].daily,true);
+ assert.equal(dailyRun.unknown.find(u=>u.bench===7).start,dt+M,'raw silence retained for diagnosis');
+ ids.gate.checked=true;
+ read('setInsights(null);D=validateFeed(dailyRun);range(D.start,D.end,true)');
+ assert.deepEqual(plain('metrics(8)'),{a:15*M,x:0,w:M,o:0,u:4*M,e:0,tasks:{machine:15*M}});
+ assert.deepEqual(plain('gateLoad(D,start,end,unknownFor(8))'),[{start:dt,end:dt+16*M,count:0},{start:dt+16*M,end:dt+20*M,count:null}]);
+ assert.equal(read('gateQualifications(D,start,end)[0].count'),0);
+ assert.equal(read('gateQualifications(D,start,end)[0].daily'),true);
+ assert.match(ids.gateSummary.textContent,/1 daily main pass/);
+ ids.gateChart.children[0].onclick();
+ assert.match(ids.gateInfo.children[0].textContent,/Daily main qualification.*Passed/);
+ assert.equal(read('visibleLabels.find(([i])=>i===8)[1].textContent'),'75 % busy');
+ assert.ok(ids.timeline.children.some(n=>n.attributes['data-run']===dailyRun.runs[0].key&&n.attributes['data-state']==='a'));
+ assert.throws(()=>read('validateFeed({...dailyRun,runs:[{...dailyRun.runs[0],daily:false}]})'));
+ assert.throws(()=>read('validateFeed({...dailyRun,pipelines:[{...dailyRun.pipelines[0],pr:42,prUrl:prURL(42)}]})'));
+ // An ordinary gate with an exact result retains its proved coverage too;
+ // a generic ended reservation or an open gate does not erase any gaps.
+ const nonDaily={...dailyRun.runs[0],daily:undefined};
+ ui.gapVariants={...dailyRun,runs:[{...nonDaily,result:'ended'}]};
+ assert.equal(read('(p=>p.unknownByRow[8][0].start)(prepareData(gapVariants))'),dt+M);
+ ui.gapVariants.runs=[{...nonDaily,result:'in_progress',open:true}];
+ assert.equal(read('(p=>p.unknownByRow[8][0].start)(prepareData(gapVariants))'),dt+M);
+ ui.gapVariants.runs=[nonDaily];
+ assert.equal(read('(p=>p.unknownByRow[8][0].start)(prepareData(gapVariants))'),dt+16*M);
+ // Evidence of one agent cannot establish the surrounding agents' activity.
+ const witness={...ui.offers,unknown:[1,2,3,4,5,6,7].map(bench=>({bench,start:at(1),end:at(9)})),
+  observedThrough:at(10),runs:[{...task('E-witness',0,10,{place:1,runningAt:at(3)}),observedStart:at(2),observedEnd:at(8)}]};
+ ui.witness=witness;
+ read('D=prepareData(witness);start=D.start;end=D.end');
+ assert.deepEqual(plain('partsFor(D.runs[0]).map(([a,b,k])=>[(b-a)/60000,k])'),[[1,'w'],[6,'a'],[1,'d']]);
+ assert.equal(read('metrics(11).x'),6*M,'observed work remains an upper bound');
+ assert.equal(read('benchMetrics(1).a'),6*M,'bench totals retain evidence too');
+ assert.equal(read('metrics(12).u'),8*M,'another agent remains unknown');
+ ui.witness.runs=[{...task('E-witness',0,10,{place:1,runningAt:at(3)}),began:at(2),ended:at(8)}];
+ read('D=prepareData(witness);start=D.start;end=D.end');
+ assert.equal(read('metrics(11).a'),6*M);
+ assert.equal(read('benchMetrics(1).u'),2*M,'exact work proves a shared bench active only during work, not while one agent waits');
+ assert.equal(read('metrics(12).u'),8*M);
+ console.log('Confirmed gate / daily load / observed lifecycle coverage fixtures passed.');
