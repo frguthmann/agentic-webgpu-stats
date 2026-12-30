@@ -15,6 +15,14 @@ const TITLES = Object.freeze({
   'large-root-replacement-and-picking': 'Replace and pick larger root models',
   'generate-live-panel-shader-layout': 'Generate live panel shader layouts',
   'sample-resident-virtual-texture-pages': 'Sample resident virtual texture pages',
+  'resolve-untextured-directional-pbr': 'Resolve directional PBR lighting',
+  'resolve-punctual-light-store': 'Resolve punctual lights',
+  'bake-joint-normal-roughness-mips': 'Bake joint normal and roughness mips',
+  'show-normal-mapped-pbr-surface': 'Shade a normal-mapped surface',
+  'filter-runtime-geometric-specular-aa': 'Filter geometric specular aliasing at runtime',
+  'stream-texture-pages-from-real-feedback': 'Stream texture pages from feedback',
+  'render-authored-alpha-mask-visibility': 'Render authored alpha mask visibility',
+  'activate-panel-pipeline-table': 'Activate the panel pipeline table',
 
 });
 const UNLISTED = 'New engine objective';
@@ -98,7 +106,9 @@ function runEvidence(journal) {
 }
 
 export function objectivesFrom({ queue, tickets, log, journal, main, observedAt, journalAt = null }) {
-  // A malformed queue must not be silently presented as empty or complete.
+  // A malformed queue must not be silently presented as empty or complete. Goal prose is
+  // private and is neither interpreted nor exported: length/format changes must not break
+  // the public projection of otherwise valid identity and milestone fields.
   if (!Array.isArray(queue) || queue.some(item => !record(item))) throw Error('Invalid engine objective queue');
   const ids = byTicket(tickets);
   const knownJournal = record(journal) && record(journal.runs) && record(journal.blocked) && record(journal.questions) &&
@@ -132,7 +142,7 @@ export function objectivesFrom({ queue, tickets, log, journal, main, observedAt,
     const { ticket, slug } = item;
     if ((ticket === undefined) === (slug === undefined) ||
       (ticket !== undefined && !ticketId(ticket)) || (slug !== undefined && !slugId(slug)) ||
-      typeof item.goal !== 'string' || !item.goal.trim() || item.goal.length > 500 || /[\r\n]/.test(item.goal))
+      typeof item.goal !== 'string' || !item.goal.trim())
       throw Error('Invalid engine objective queue entry');
     const milestone = item.milestone ?? 'M3';
     if (!milestones.includes(milestone)) throw Error('Invalid engine objective milestone');

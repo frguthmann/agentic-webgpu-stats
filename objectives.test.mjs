@@ -66,3 +66,27 @@ assert.equal(held.status, 'blocked');
 assert.equal(held.relatedTicket, 'T-0506');
 assert.equal(objectivesFrom({...base, queue: [objective('constructor')]}).entries[0].title, 'New engine objective');
 console.log('Engine objective projection: exact landing, journal, dependency, unknown and privacy assertions passed.');
+
+// Proposed owner-reviewed queue expansion has ignored prose longer than the old importer
+// limit. Exercise its exact public slugs and lengths using deliberately private synthetic text.
+const expanded = [
+  ['resolve-untextured-directional-pbr', 'M4', 543, 'Resolve directional PBR lighting'],
+  ['activate-panel-pipeline-table', 'M5', 551, 'Activate the panel pipeline table'],
+  ['resolve-punctual-light-store', 'M4', 541, 'Resolve punctual lights'],
+  ['bake-joint-normal-roughness-mips', 'M4', 549, 'Bake joint normal and roughness mips'],
+  ['show-normal-mapped-pbr-surface', 'M4', 488, 'Shade a normal-mapped surface'],
+  ['filter-runtime-geometric-specular-aa', 'M4', 552, 'Filter geometric specular aliasing at runtime'],
+  ['stream-texture-pages-from-real-feedback', 'M4', 506, 'Stream texture pages from feedback'],
+  ['render-authored-alpha-mask-visibility', 'M4', 499, 'Render authored alpha mask visibility'],
+];
+const future = objectivesFrom({
+  ...base, queue: expanded.map(([slug, milestone, length]) => ({
+    slug, milestone, goal: 'PRIVATE'.padEnd(length, 'x'),
+  })), tickets: [],
+});
+assert.deepEqual(future.entries.map(e => e.title), expanded.map(x => x[3]));
+assert.deepEqual(future.entries.map(e => e.milestone), expanded.map(x => x[1]));
+assert.ok(future.entries.every(e => e.status === 'pending'));
+assert.ok(!JSON.stringify(future).includes('PRIVATE'));
+// The allowlist does not itself publish entries: no queue member, no objective.
+assert.equal(objectivesFrom({...base, queue: []}).entries.length, 0);
