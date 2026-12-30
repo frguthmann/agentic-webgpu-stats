@@ -280,3 +280,27 @@ assert.deepEqual(shared.runs.map(r=>r.role).sort(),['fix','spec','spec','write']
 assert.equal(new Set(shared.runs.map(r=>r.id)).size,4);
 assert.deepEqual(shared.unknown.filter(u=>u.end>t(1)),[],'agents that share a bench are known activity');
 console.log('Shared bench fixtures passed.');
+
+// New evidence: same reservation can turn into an exhaustive fallback; only an
+// exact terminal digest/tree can override it. No correlation fields leak.
+const kindRun=(sec,mode,effective,extras={})=>run('gate',sec,undefined,{
+  qualification:{mode,effective,tree:'private-integrated-tree'},
+  qualificationDigest:'private-digest',runningAt:t(sec),...extras,
+});
+const typed=project([
+  snap(0,'seed',{}),
+  snap(1,'take partial',{partial:kindRun(1,'targeted','targeted')}),
+  {...snap(2,'partial pass',{}),state:{runs:{},gateEvent:{id:'partial',qualification:{mode:'targeted',effective:'full',tree:'private-integrated-tree',digest:'private-digest',targeted:{result:'pass'},full:{result:'pass'}}}}},
+  snap(3,'take shadow',{shadow:kindRun(3,'shadow','targeted')}),
+  snap(4,'shadow pass',{}),
+  snap(5,'take plan',{plan:run('gate',5,undefined,{plan:true,runningAt:t(5)})}),
+  snap(6,'plan pass',{}),
+  snap(7,'take legacy',{legacy:run('gate',7,undefined,{runningAt:t(7)})}),
+  snap(8,'legacy pass',{}),
+  snap(9,'take target',{target:kindRun(9,'targeted','targeted')}),
+  {...snap(10,'target pass',{}),state:{runs:{},gateEvent:{id:'target',qualification:{mode:'targeted',effective:'full',tree:'wrong-tree',digest:'private-digest',full:{result:'pass'}}}}},
+],t(10),10000);
+assert.deepEqual(typed.runs.map(r=>r.gateKind),['full','shadow','plan',undefined,'targeted']);
+assert.ok(!JSON.stringify(typed).includes('private-integrated-tree'));
+assert.ok(!JSON.stringify(typed).includes('private-digest'));
+assert.throws(()=>validate({...typed,runs:typed.runs.map(r=>({...r,gateKind:'private-digest'}))}));
