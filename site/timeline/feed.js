@@ -1,31 +1,80 @@
 'use strict';
-// Dedicated sanitized data branch; hourly Pages artifact remains the fallback.
-// Cache-bust the fast file by minute (GitHub's raw CDN can cache for several).
-const FAST_TIMELINE='https://raw.githubusercontent.com/frguthmann/agentic-webgpu-stats/timeline-live/timeline.json';
+// A pull from a moving raw branch can stay stale even with a query buster.
+// Resolve the public ref sparingly, then read the same immutable commit for
+// both files. The raw branch and hourly Pages artifact remain fallbacks.
+const FAST_ROOT='https://raw.githubusercontent.com/frguthmann/agentic-webgpu-stats/';
+const FAST_REF='refs/heads/timeline-live';
+const FAST_REF_URL='https://api.github.com/repos/frguthmann/agentic-webgpu-stats/git/ref/heads/timeline-live';
 const HOURLY_TIMELINE='../timeline.json';
-const FAST_INSIGHTS=FAST_TIMELINE.replace('timeline.json','insights.json');
 const HOURLY_INSIGHTS='insights.json';
+const REF_TIMEOUT=1500, REF_INTERVAL=180000, REF_BACKOFF=600000, REF_RATE_BACKOFF=3600000;
+let fastCommit=null, nextRefCheck=-Infinity, refLookup=null;
 function compareTimeline(a,b){
   return (a.observedThrough??-1)-(b.observedThrough??-1)||a.end-b.end;
 }
-async function loadTimelineProjection(validate, signal, fetcher=fetch, now=Date.now()){
-  const sources=[
-    {source:'fast',url:FAST_TIMELINE+'?minute='+Math.floor(now/60000),insightsUrl:FAST_INSIGHTS+'?minute='+Math.floor(now/60000)},
-    {source:'hourly',url:HOURLY_TIMELINE,insightsUrl:HOURLY_INSIGHTS}
-  ];
-  const settled=await Promise.allSettled(sources.map(async ({source,url,insightsUrl})=>{
-    const response=await fetcher(url,{cache:'no-store',credentials:'omit',signal});
-    if(!response.ok)throw Error('Timeline endpoint unavailable');
-    const data=await response.json(),prepared=validate(data);
-    // Independent CDN caches can straddle a branch publication. Never attach
-    // unrelated aliases, waits or causes to a different generation.
-    let insights=null;
+function fetchOptions(signal, cache='no-store'){
+  return {cache,credentials:'omit',signal};
+}
+async function resolveFastCommit(fetcher, signal, now){
+  if(signal?.aborted)return null;
+  if(refLookup)return refLookup;
+  if(now<nextRefCheck)return fastCommit;
+  refLookup=(async()=>{
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    let timer,cancel,backoff=REF_BACKOFF;
+    const deadline=new Promise(resolve=>{
+      cancel=()=>{controller?.abort();resolve(null)};
+      timer=setTimeout(cancel,REF_TIMEOUT);
+      signal?.addEventListener('abort',cancel,{once:true});
+    });
     try{
-      const detail=await fetcher(insightsUrl,{cache:'no-store',credentials:'omit',signal});
-      if(detail.ok){const i=await detail.json();if(matchesInsights(i,data))insights=i;}
-    }catch{}
-    return {source,data,prepared,insights}
-  }));
+      const request=(async()=>{
+        const response=await fetcher(FAST_REF_URL,fetchOptions(controller?.signal??signal));
+        if(response.status===403||response.status===429)backoff=REF_RATE_BACKOFF;
+        if(!response.ok)return null;
+        const data=await response.json(),sha=data?.object?.sha;
+        return data?.ref===FAST_REF&&data.object?.type==='commit'&&typeof sha==='string'&&/^[a-f0-9]{40}$/.test(sha)?sha:null;
+      })();
+      fastCommit=await Promise.race([request,deadline]);
+    }catch{fastCommit=null}
+    finally{
+      clearTimeout(timer);
+      signal?.removeEventListener('abort',cancel);
+      if(!signal?.aborted)nextRefCheck=now+(fastCommit?REF_INTERVAL:backoff);
+      refLookup=null;
+    }
+    return fastCommit;
+  })();
+  return refLookup;
+}
+async function readTimelineSource(source,url,insightsUrl,validate,signal,fetcher,cache){
+  const options=fetchOptions(signal,cache),response=await fetcher(url,options);
+  if(!response.ok)throw Error('Timeline endpoint unavailable');
+  const data=await response.json(),prepared=validate(data);
+  // Even the moving-branch fallback cannot attach waits, causes or aliases
+  // from a different generation.
+  let insights=null;
+  try{
+    const detail=await fetcher(insightsUrl,options);
+    if(detail.ok){const i=await detail.json();if(matchesInsights(i,data))insights=i;}
+  }catch{}
+  return {source,data,prepared,insights};
+}
+async function loadTimelineProjection(validate, signal, fetcher=fetch, now=Date.now()){
+  const fast=async()=>{
+    const commit=await resolveFastCommit(fetcher,signal,now);
+    if(commit){
+      const base=FAST_ROOT+commit+'/';
+      try{return await readTimelineSource('fast',base+'timeline.json',base+'insights.json',validate,signal,fetcher,'default')}
+      catch{if(fastCommit===commit)fastCommit=null}
+    }
+    if(signal?.aborted)throw Error('Timeline request aborted');
+    const base=FAST_ROOT+'timeline-live/', minute='?minute='+Math.floor(now/60000);
+    return readTimelineSource('fast',base+'timeline.json'+minute,base+'insights.json'+minute,validate,signal,fetcher);
+  };
+  const settled=await Promise.allSettled([
+    fast(),readTimelineSource('hourly',HOURLY_TIMELINE,HOURLY_INSIGHTS,validate,signal,fetcher)
+  ]);
   const valid=settled.filter(r=>r.status==='fulfilled').map(r=>r.value);
   if(!valid.length)throw Error('No valid timeline endpoint');
   // Never prefer a later generation with an older journal observation.

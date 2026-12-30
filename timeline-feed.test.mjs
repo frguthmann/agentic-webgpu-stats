@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { project, validate } from './timeline.mjs';
 
-const context={Date};
+const context={Date,setTimeout,clearTimeout,AbortController};
 runInNewContext(readFileSync('site/timeline/feed.js','utf8'),context);
 const now=1_798_000_000_000, data=(end,observed)=>{
   const snapshots=observed===null?[]:[{at:observed,state:{runs:{}},subject:''}];
@@ -22,7 +22,7 @@ const run=(fast,hourly,signal,seen=[])=>context.loadTimelineProjection(validate,
 let seen=[];
 let result=await run(newer,older,undefined,seen);
 assert.equal(result.source,'fast');assert.equal(result.data.end,newer.end);
-assert.ok(seen[0].url.startsWith('https://raw.githubusercontent.com/frguthmann/agentic-webgpu-stats/timeline-live/timeline.json?minute='));
+assert.ok(seen.some(({url})=>url.startsWith('https://raw.githubusercontent.com/frguthmann/agentic-webgpu-stats/timeline-live/timeline.json?minute=')));
 assert.ok(seen.every(({options})=>options.credentials==='omit'&&options.cache==='no-store'));
 assert.equal((await run(older,newer)).source,'hourly');
 assert.equal((await run(staleObservation,older)).source,'hourly');
@@ -42,6 +42,92 @@ const abort=new AbortController();setTimeout(()=>abort.abort(),10);
 assert.equal((await run('abort',older,abort.signal)).source,'hourly');
 console.log('Fast/hourly feed fixtures passed (newest observation, strict schema, CORS URL, fallback, abort, no stale downgrade).');
 
+
+// A branch lookup can be stale even with the minute query. Resolve the
+// branch head from the public ref API and read both files from that commit.
+const sha='a'.repeat(40),nextSha='b'.repeat(40);
+const ref=sha=>({ref:'refs/heads/timeline-live',object:{type:'commit',sha}});
+const response=value=>({ok:true,json:async()=>value});
+const pinned=({pointer=ref(sha),committed=newer,details=detail(newer),fallback=older,hourly=older,timer=setTimeout}={})=>{
+  const vm={Date,setTimeout:timer,clearTimeout,AbortController},calls=[];
+  runInNewContext(readFileSync('site/timeline/feed.js','utf8'),vm);
+  const load=(at=now,signal)=>vm.loadTimelineProjection(validate,signal,async(url,options)=>{
+    calls.push({url,options});
+    assert.equal(options.credentials,'omit');
+    if(url.startsWith('https://api.github.com/')){
+      assert.ok(url.endsWith('/git/ref/heads/timeline-live'));
+      if(typeof pointer==='function')return pointer({url,options,at});
+      return response(pointer);
+    }
+    const match=url.match(/\/([0-9a-f]{40})\/(timeline|insights)\.json$/);
+    if(match){
+      assert.ok([sha,nextSha].includes(match[1]));
+      if(match[2]==='insights')return response(typeof details==='function'?details(match[1]):details);
+      if(committed===null)return {ok:false,status:404};
+      return response(typeof committed==='function'?committed(match[1]):committed);
+    }
+    if(url.includes('/timeline-live/'))return response(url.includes('insights.json')?detail(fallback):fallback);
+    return response(url.includes('insights.json')?detail(hourly):hourly);
+  },at);
+  const apiCalls=()=>calls.filter(x=>x.url.startsWith('https://api.github.com/'));
+  const branchCalls=()=>calls.filter(x=>x.url.includes('/timeline-live/'));
+  return {load,calls,apiCalls,branchCalls};
+};
+const latest=data(now+180000,now+179000);
+const resolved=pinned({
+  pointer:({at})=>response(ref(at>=now+180000?nextSha:sha)),
+  committed:id=>id===sha?newer:latest,
+  details:id=>detail(id===sha?newer:latest),
+});
+result=await resolved.load();
+assert.equal(result.source,'fast');assert.equal(result.data.end,newer.end);
+assert.equal(result.insights.generatedAt,detail(newer).generatedAt);
+assert.equal(resolved.branchCalls().length,0,'a stale moving raw branch is not used when the ref resolves');
+assert.ok(resolved.calls.some(({url})=>url.endsWith('/'+sha+'/timeline.json')));
+assert.ok(resolved.calls.some(({url})=>url.endsWith('/'+sha+'/insights.json')));
+assert.equal((await resolved.load(now+60000)).data.end,newer.end);
+assert.equal(resolved.apiCalls().length,1,'ordinary page polls share the cached public ref');
+assert.equal((await resolved.load(now+180000)).data.end,latest.end);
+assert.equal(resolved.apiCalls().length,2);
+assert.ok(resolved.calls.some(({url})=>url.endsWith('/'+nextSha+'/insights.json')));
+const simultaneous=pinned();
+await Promise.all([simultaneous.load(),simultaneous.load()]);
+assert.equal(simultaneous.apiCalls().length,1,'overlapping refreshes share one ref lookup');
+assert.equal((await pinned({committed:staleObservation}).load()).source,'hourly','an immutable but older observation cannot win');
+assert.equal((await pinned({details:detail(older)}).load()).insights,null,'pinned insights still require a matching generation');
+for(const pointer of [ref('a'.repeat(39)),ref(['a'.repeat(40)]),{...ref(sha),ref:'refs/heads/main'},{...ref(sha),object:{type:'blob',sha}},null]){
+  const invalid=pinned({pointer,fallback:newer});
+  assert.equal((await invalid.load()).data.end,newer.end);
+  assert.equal(invalid.branchCalls().length,2,'a malformed ref uses both moving-branch files');
+  assert.equal(invalid.calls.some(({url})=>url.includes('/'+sha+'/')),false);
+}
+for(const pointer of [()=>{throw Error('network')},()=>({ok:true,json:async()=>{throw Error('invalid JSON')}})]){
+  const failed=pinned({pointer,fallback:newer});
+  assert.equal((await failed.load()).data.end,newer.end);
+  await failed.load(now+180000);
+  assert.equal(failed.apiCalls().length,1,'ref failure backs off instead of polling the API');
+}
+for(const status of [403,429]){
+  const limited=pinned({pointer:()=>({ok:false,status}),fallback:newer});
+  assert.equal((await limited.load()).data.end,newer.end);
+  await limited.load(now+600000);
+  assert.equal(limited.apiCalls().length,1,'rate-limit responses back off for an hour');
+}
+const missingCommit=pinned({committed:null,fallback:newer});
+assert.equal((await missingCommit.load()).data.end,newer.end,'a missing immutable snapshot uses the moving branch');
+assert.equal(missingCommit.calls.some(({url})=>url.endsWith('/'+sha+'/insights.json')),false);
+const staleCommit=pinned({committed:{...newer,private:'forbidden'},fallback:staleObservation});
+assert.equal((await staleCommit.load()).source,'hourly','fallback keeps the newer journal observation');
+const refTimedOut=pinned({pointer:()=>new Promise(()=>{}),timer:fn=>setTimeout(fn,1),fallback:newer});
+assert.equal((await refTimedOut.load()).data.end,newer.end,'the bounded ref lookup does not block fallback');
+assert.ok(refTimedOut.apiCalls()[0].options.signal.aborted);
+const refAborted=pinned({pointer:()=>new Promise(()=>{}),fallback:newer});
+const pageAbort=new AbortController(),cancelled=refAborted.load(now,pageAbort.signal);
+pageAbort.abort();
+assert.equal((await cancelled).source,'hourly','outer cancellation releases the stalled ref lookup');
+assert.equal(refAborted.branchCalls().length,0,'an aborted page request does not start a new branch fetch');
+assert.ok(refAborted.apiCalls()[0].options.signal.aborted);
+console.log('Pinned feed fixtures passed (stale branch, same-commit pairing, ref caching, timeout, rate limits, validation and fallback).');
 
 // Exercise the real timeline entry script with a small deterministic DOM
 // adapter. No network or browser dependency is needed for the feed workflow.
