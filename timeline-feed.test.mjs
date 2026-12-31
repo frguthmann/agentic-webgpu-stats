@@ -499,3 +499,70 @@ assert.equal(read('(()=>{const old=lang;lang="fr";const x=gateKindLabels({gateKi
 ui.kindFeed={...ui.gateFixture,runs:ui.gateFixture.runs.map(r=>r.role==='gate'?{...r,gateKind:'targeted'}:r)};
 assert.equal(read('validateFeed(kindFeed).runs[0].gateKind'),'targeted');
 assert.throws(()=>read('validateFeed({...kindFeed,runs:kindFeed.runs.map(r=>({...r,gateKind:"secret"}))})'));
+
+// Handoffs connect the colored work pieces, not the thin pre/post-work waits.
+// A second run overlapping the review makes its work rectangle a subtrack.
+ui.arrowFeed={...ui.fixture,end:origin+20*M,observedThrough:origin+20*M,unknown:[],
+ pipelines:[{alias:'P01',pr:1134,prUrl:'https://github.com/frguthmann/Agentic_WebGPU/pull/1134'},{alias:'P02',pr:1135,prUrl:'https://github.com/frguthmann/Agentic_WebGPU/pull/1135'}],
+ runs:[
+  task('E01',0,5,{role:'fix',place:3,began:origin+M,ended:origin+3*M}),
+  task('E02',5,11,{role:'spec',bench:4,place:4,runningAt:origin+8*M,observedStart:origin+7*M,observedEnd:origin+9*M}),
+  task('E03',11,15,{role:'gate',bench:undefined,runningAt:origin+13*M,result:'passed'}),
+  task('E04',15,17,{role:'fix',place:5,result:'ended'}),
+  task('E05',17,18,{role:'merge',bench:6,result:'merged'}),
+  task('E06',4,12,{pipeline:'P02',place:4,began:origin+6*M,ended:origin+10*M}),
+  task('E07',12,16,{pipeline:'P02',role:'spec',bench:4,place:6,began:origin+13*M,ended:origin+15*M}),
+ ],
+ edges:[
+  {from:'E01',to:'E02',kind:'publish_to_review'},
+  {from:'E02',to:'E03',kind:'review_to_gate'},
+  {from:'E03',to:'E04',kind:'handoff'},
+  {from:'E04',to:'E05',kind:'handoff'},
+  {from:'E06',to:'E07',kind:'publish_to_review'},
+ ]};
+mobile=true;sc.clientWidth=320;ids.dep.checked=true;ids.gate.checked=true;read('setInsights(null);D=validateFeed(arrowFeed);selectPipeline("");range(D.start,D.end)');
+const arrowPaths=()=>ids.timeline.children.filter(n=>/^arrow(?: |$)/.test(n.attributes.class||''));
+const workRect=key=>ids.timeline.children.find(n=>n.attributes['data-run']===key&&n.attributes['data-state']==='a').attributes;
+const pathEndpoints=n=>{const nums=n.attributes.d.match(/-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi).map(Number);return [nums[0],nums[1],...nums.slice(-2)]};
+const workEndpoints=(a,b)=>{const s=workRect(a),t=workRect(b);return [+s.x + +s.width,+s.y + +s.height,+t.x,+t.y]};
+const assertEndpoints=(arrow,a,b)=>{
+ const expected=workEndpoints(a,b),actual=pathEndpoints(arrow);
+ for(let i=0;i<4;i++)assert.ok(Math.abs(actual[i]-expected[i])<1e-8,'arrow endpoint '+i+' touches colored work: '+actual+' vs '+expected);
+};
+assertEndpoints(arrowPaths()[0],'E01','E02');
+assertEndpoints(arrowPaths()[1],'E02','E03');
+assert.equal(arrowPaths().length,3,'no graphic handoff attaches to an offer with no work block');
+assertEndpoints(arrowPaths()[2],'E06','E07');
+assert.equal(read('allEdges().length'),5,'source relationships remain available for details');
+ids.dep.checked=false;read('render()');
+assert.equal(arrowPaths().length,0,'all arrows toggle still works');
+read('selectPipeline("P01");zoomTo(4,layout.L)');
+assert.equal(arrowPaths().length,2,'highlighted pipeline retains its handoffs while zooming');
+assertEndpoints(arrowPaths()[0],'E01','E02');
+assertEndpoints(arrowPaths()[1],'E02','E03');
+const selectedArrowHit=ids.timeline.children.find(n=>n.attributes.class==='arrow-hit');
+assert.equal(selectedArrowHit.attributes.d,arrowPaths()[0].attributes.d,'accessible hit path follows the visible arrow');
+read('range(D.start+5*60000,D.start+20*60000)');
+assert.equal(arrowPaths().length,1,'post-work waiting alone in range is not an anchor');
+read('range(D.start,D.start+6*60000)');
+assert.equal(arrowPaths().length,0,'pre-work waiting alone in range is not an anchor');
+read('range(D.start,D.end);setInsights({...NO_INSIGHTS,waits:[{key:"W01",kind:"approval",pipeline:"P01",pr:1134,from:D.start+4*60000,to:D.start+5*60000}],edges:[{wait:"W01",to:"E02",kind:"approval_to_run"}]});render()');
+const ownerArrow=arrowPaths().at(-1),ownerEnd=pathEndpoints(ownerArrow);
+assert.equal(arrowPaths().length,3,'an explicit owner answer remains a causal source');
+assert.equal(ownerEnd[0],read('timeX(D.start+5*60000)'));
+assert.equal(ownerEnd[2],+workRect('E02').x,'owner handoff still reaches review work, not waiting');
+ids.gate.checked=false;read('render()');
+assert.equal(arrowPaths().length,2,'hidden gate has no dependency arrow');
+ids.gate.checked=true;ids.dep.checked=true;read('setInsights(null);selectPipeline("")');
+// A confirmed legacy run may contain a journal gap. Do not anchor to an
+// invisible part of its upper-bound work or to a fully hidden reservation.
+ui.arrowGap={...ui.arrowFeed,runs:ui.arrowFeed.runs.map(r=>r.key==='E06'?{...r,place:2,began:undefined,ended:undefined,runningAt:origin+6*M}:r),
+ unknown:[1,2,3,4,5].map(bench=>({bench,start:origin+10*M,end:origin+12*M}))};
+read('D=validateFeed(arrowGap);selectPipeline("P02");range(D.start,D.end)');
+assertEndpoints(arrowPaths().at(-1),'E06','E07');
+ui.arrowGap.unknown=ui.arrowGap.unknown.map(u=>({...u,start:origin+4*M}));
+read('D=validateFeed(arrowGap);selectPipeline("P02");render()');
+assert.ok(!workRectOrNull('E06'));
+assert.equal(arrowPaths().length,2,'fully unknown source has no work anchor');
+function workRectOrNull(key){return ids.timeline.children.find(n=>n.attributes['data-run']===key&&n.attributes['data-state']==='a')}
+console.log('Dependency arrow fixtures passed (exact/observed/gate work, overlapping tracks, no offers, clipped gaps, zoom, highlighting and owner answers).');
