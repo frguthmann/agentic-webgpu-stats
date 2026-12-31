@@ -342,12 +342,18 @@ function render(){
   // Very long periods have thousands of subpixel intervals: keep their
   // geometry exact but batch them by lane/state into a handful of SVG paths.
   // Highlighted pipelines retain individual accessible interactive blocks.
-  const dense=visibleCount>300&&P/visibleCount<24,compactGroups=new Map();
+  const dense=visibleCount>300&&P/visibleCount<24,compactGroups=new Map(),workAnchors=new Map(),everyArrow=$('dep').checked;
   $('overviewStatus').textContent=dense?T('Dense overview: short blocks are compacted; select a pipeline or narrow the period to inspect individual dependencies.','Vue dense : les blocs courts sont regroupés ; sélectionne un pipeline ou réduis la période pour inspecter les dépendances individuelles.'):'';
   for(let r of D.runs){
     let i=slot(r);if(!lanes.includes(i))continue;
     let parts=partsFor(r);
     const track=D.tracks.get(r.key),trackY=Y(i)+1+track.at*barH/track.of,trackH=barH/track.of-(track.of>1?1:0);
+    // Use the same covered work pieces and track geometry as the visible bars.
+    // Reservations and pre/post-work waiting are not dependency anchors.
+    if(everyArrow||pipeline){
+     const work=parts.filter(isWork);
+     if(work.length)workAnchors.set(r.key,{start:work[0][0],end:work.at(-1)[1],top:trackY,bottom:trackY+trackH});
+    }
     for(let [a,b,k] of parts){
       // A place that waits is drawn thinner, so that it never looks like work.
       const runH=k==='a'?trackH:isOfferPiece([a,b,k])?trackH*.22:trackH*.4,barY=trackY+(trackH-runH)/2;
@@ -375,12 +381,16 @@ function render(){
     selectEmpty(g.i,t,ev)
    })
   }
-  const everyArrow=$('dep').checked;
   if(everyArrow||pipeline){
+    // Unlike an agent's waiting segment, François's answer is an explicit
+    // causal source in the insight feed. Keep that handoff and its timing.
+    const anchor=r=>r.role==='francois'?{start:r.takenAt,end:r.end,top:Y(0)+3,bottom:Y(0)+barH+1}:workAnchors.get(r.key);
     for(let e of allEdges()){
-      let a=lookup.get(e.from),b=lookup.get(e.to);if(!a||!b||!a.pipeline||!([0,...lanes].includes(slot(a)))||!([0,...lanes].includes(slot(b)))||a.end<start||b.takenAt>end)continue;
+      let a=lookup.get(e.from),b=lookup.get(e.to);if(!a||!b||!a.pipeline||!([0,...lanes].includes(slot(a)))||!([0,...lanes].includes(slot(b))))continue;
       if((dense||!everyArrow)&&(!pipeline||!pipelineMatches(a)&&!pipelineMatches(b)))continue;
-      let x1=clamp(timeX(a.end),L,L+P),x2=clamp(timeX(b.takenAt),L,L+P),y1=Y(slot(a))+barH+1,y2=Y(slot(b))+3,mid=(x1+x2)/2;
+      const from=anchor(a),to=anchor(b);
+      if(!from||!to||from.end<=start||to.start>=end)continue;
+      let x1=clamp(timeX(from.end),L,L+P),x2=clamp(timeX(to.start),L,L+P),y1=from.bottom,y2=to.top,mid=(x1+x2)/2;
       let d=Math.abs(y1-y2)<4?'M'+x1+' '+y1+' Q'+mid+' '+(y1+16)+' '+x2+' '+y2:'M'+x1+' '+y1+' C'+mid+' '+y1+' '+mid+' '+y2+' '+x2+' '+y2;
       const dim=pipeline&&!pipelineMatches(a)&&!pipelineMatches(b),sel=selectedEdge===e;
       let n=append('path',{d,class:'arrow'+(dim?' dimmed':'')+(sel?' selected':''),'marker-end':'url(#head)','stroke-width':sel?3:1.6});n.append(node('title',{},edgeLabel(e)));
